@@ -161,6 +161,14 @@ fun BrowserScreen(
                                     onCopyUrl(session.currentUrl)
                                 }
                             )
+                            DropdownMenuItem(
+                                text = { Text("保存当前视频") },
+                                leadingIcon = { Icon(Icons.Rounded.Download, null) },
+                                onClick = {
+                                    menuExpanded = false
+                                    session.downloadCurrentVideo()
+                                }
+                            )
                             if (!session.isBlank) {
                                 DropdownMenuItem(
                                     text = { Text("刷额度") },

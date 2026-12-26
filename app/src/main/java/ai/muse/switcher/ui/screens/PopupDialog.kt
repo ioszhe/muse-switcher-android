@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -117,6 +118,14 @@ fun PopupDialog(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
+                        if (popup.isLikelyDirectMedia()) {
+                            IconButton(
+                                onClick = { popup.downloadCurrentMedia() },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = "保存视频", modifier = Modifier.size(18.dp))
+                            }
+                        }
                         IconButton(
                             onClick = { onCopyUrl(popup.currentUrl) },
                             modifier = Modifier.size(32.dp)

@@ -1,20 +1,29 @@
 package ai.muse.switcher.session
 
 import android.annotation.SuppressLint
+import android.app.DownloadManager
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.provider.MediaStore
+import android.util.Base64
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.JsResult
+import android.webkit.URLUtil
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -28,23 +37,37 @@ import ai.muse.switcher.data.CookieItem
 import ai.muse.switcher.data.StoreService
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 class PopupSession(
     val id: String = UUID.randomUUID().toString(),
     val webView: WebView,
     val accountLabel: String,
-    initialUrl: String = ""
+    initialUrl: String = "",
+    val onDownloadMedia: ((String) -> Unit)? = null
 ) {
     var currentUrl by mutableStateOf(initialUrl)
     var canGoBack by mutableStateOf(false)
     var canGoForward by mutableStateOf(false)
     var isLoading by mutableStateOf(false)
     var progress by mutableIntStateOf(0)
+
+    fun isLikelyDirectMedia(): Boolean {
+        val u = currentUrl.trim()
+        if (!u.startsWith("http://") && !u.startsWith("https://") && !u.startsWith("blob:")) return false
+        val path = runCatching { Uri.parse(u).lastPathSegment.orEmpty().lowercase(Locale.US) }.getOrDefault("")
+        return listOf(".mp4", ".mov", ".webm", ".m4v", ".mkv", ".avi").any { path.endsWith(it) }
+    }
+
+    fun downloadCurrentMedia() {
+        onDownloadMedia?.invoke(currentUrl)
+    }
 
     fun syncNavState() {
         currentUrl = webView.url?.takeIf { it.isNotBlank() } ?: currentUrl
@@ -72,6 +95,7 @@ class PopupSession(
 
     fun dispose() {
         runCatching {
+            webView.removeJavascriptInterface(IsolatedSession.DOWNLOAD_BRIDGE_NAME)
             (webView.parent as? ViewGroup)?.removeView(webView)
             webView.stopLoading()
             webView.destroy()
@@ -109,6 +133,7 @@ class IsolatedSession(
 ) {
     companion object {
         const val MUSE_URL = "https://muse.ai/"
+        const val DOWNLOAD_BRIDGE_NAME = "MuseDownloadBridge"
         private const val BLANK_URL = "about:blank"
         private val COOKIE_URLS = listOf(
             "https://muse.ai/" to ".muse.ai",
@@ -116,6 +141,160 @@ class IsolatedSession(
             "https://accountscenter.meta.com/" to ".meta.com"
         )
         private val MUSE_ALLOWED_ORIGINS = setOf("https://muse.ai", "https://*.muse.ai")
+        private val ALL_ORIGINS = setOf("*")
+
+        private val DOWNLOAD_HOOK_SCRIPT = """
+(function() {
+  if (window.__museDownloadHookInstalled) return;
+  window.__museDownloadHookInstalled = true;
+
+  var activeBlobURLs = new Set();
+  var origRevokeObjectURL = URL.revokeObjectURL ? URL.revokeObjectURL.bind(URL) : null;
+  var pendingRevokes = new Set();
+
+  if (origRevokeObjectURL) {
+    URL.revokeObjectURL = function(url) {
+      if (typeof url === 'string' && activeBlobURLs.has(url)) {
+        pendingRevokes.add(url);
+        return;
+      }
+      return origRevokeObjectURL(url);
+    };
+  }
+
+  function finishBlobUse(url) {
+    activeBlobURLs.delete(url);
+    if (pendingRevokes.has(url)) {
+      pendingRevokes.delete(url);
+      if (origRevokeObjectURL) {
+        try { origRevokeObjectURL(url); } catch (e) {}
+      }
+    }
+  }
+
+  function readChunkAsBase64(blobSlice) {
+    return new Promise(function(resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function() {
+        var r = String(reader.result || '');
+        var idx = r.indexOf(',');
+        resolve(idx >= 0 ? r.slice(idx + 1) : r);
+      };
+      reader.onerror = function() {
+        reject(reader.error || new Error('FileReader error'));
+      };
+      reader.readAsDataURL(blobSlice);
+    });
+  }
+
+  function guessFilename(rawName, href, mime) {
+    var name = (rawName || '').trim();
+    if (!name && href && /^https?:/i.test(href)) {
+      try {
+        var u = new URL(href);
+        var seg = u.pathname.split('/').pop() || '';
+        if (seg) name = decodeURIComponent(seg);
+      } catch (e) {}
+    }
+    if (!name) {
+      if (mime && mime.indexOf('video/webm') === 0) name = 'muse-video.webm';
+      else if (mime && mime.indexOf('video/quicktime') === 0) name = 'muse-video.mov';
+      else if (mime && mime.indexOf('video/') === 0) name = 'muse-video.mp4';
+      else if (mime && mime.indexOf('image/png') === 0) name = 'muse-image.png';
+      else if (mime && mime.indexOf('image/jpeg') === 0) name = 'muse-image.jpg';
+      else if (mime && mime.indexOf('image/webp') === 0) name = 'muse-image.webp';
+      else name = 'download';
+    }
+    return name;
+  }
+
+  function streamUrlToNative(href, filename) {
+    var bridge = window.MuseDownloadBridge;
+    if (!bridge) return;
+    var id = 'dl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10);
+    var isBlob = typeof href === 'string' && href.indexOf('blob:') === 0;
+    if (isBlob) activeBlobURLs.add(href);
+
+    fetch(href).then(function(resp) {
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      return resp.blob();
+    }).then(async function(blob) {
+      var mime = blob.type || '';
+      var finalName = guessFilename(filename, href, mime);
+      bridge.onDownloadStart(id, finalName, mime);
+      var chunkSize = 512 * 1024;
+      for (var offset = 0; offset < blob.size; offset += chunkSize) {
+        var b64 = await readChunkAsBase64(blob.slice(offset, offset + chunkSize));
+        bridge.onDownloadChunk(id, b64);
+      }
+      bridge.onDownloadFinish(id);
+    }).catch(function(err) {
+      bridge.onDownloadError(id, String(err && err.message ? err.message : err));
+    }).finally(function() {
+      if (isBlob) finishBlobUse(href);
+    });
+  }
+
+  window.__museStreamDownload = streamUrlToNative;
+
+  function maybeHandleAnchor(a) {
+    if (!a || !a.href) return false;
+    var rawHref = a.getAttribute('href') || a.href;
+    if (!rawHref) return false;
+    var hasDownload = a.hasAttribute('download');
+    var downloadName = hasDownload ? (a.getAttribute('download') || '') : '';
+
+    if (rawHref.indexOf('blob:') === 0 || rawHref.indexOf('data:') === 0) {
+      streamUrlToNative(rawHref, downloadName);
+      return true;
+    }
+
+    if (hasDownload && /^https?:/i.test(a.href)) {
+      try {
+        var u = new URL(a.href, location.href);
+        if (u.origin !== location.origin && window.MuseDownloadBridge) {
+          window.MuseDownloadBridge.onDownloadUrl(u.href, guessFilename(downloadName, u.href, ''));
+          return true;
+        }
+      } catch (e) {}
+    }
+    return false;
+  }
+
+  var origClick = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function() {
+    if (maybeHandleAnchor(this)) return;
+    return origClick.apply(this, arguments);
+  };
+
+  document.addEventListener('click', function(e) {
+    if (!e || !e.target || typeof e.target.closest !== 'function') return;
+    var a = e.target.closest('a');
+    if (!a) return;
+    if (maybeHandleAnchor(a)) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+
+  function extractVideoSrc(video) {
+    if (!video) return '';
+    if (video.currentSrc) return video.currentSrc;
+    if (video.src) return video.src;
+    var source = video.querySelector('source[src]');
+    return source ? (source.src || source.getAttribute('src') || '') : '';
+  }
+
+  window.__museGetContextVideoSrc = function() {
+    var videos = document.querySelectorAll('video');
+    for (var i = videos.length - 1; i >= 0; i--) {
+      var s = extractVideoSrc(videos[i]);
+      if (s) return s;
+    }
+    return '';
+  };
+})();
+""".trimIndent()
 
         fun isMultiProfileSupported(): Boolean =
             WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
@@ -140,6 +319,14 @@ class IsolatedSession(
     private var started = false
     private val popups = mutableListOf<PopupSession>()
     private var pendingPopupClose: Runnable? = null
+    private val streamedDownloads = ConcurrentHashMap<String, StreamedDownload>()
+
+    private data class StreamedDownload(
+        val fileName: String,
+        val mimeType: String,
+        val tempFile: File,
+        val output: FileOutputStream
+    )
 
     private var profile: Profile? = null
     private val cookieManager: CookieManager by lazy {
@@ -204,6 +391,7 @@ class IsolatedSession(
         if (!isBlank) {
             installLocalStorageRestoreScript(wv)
         }
+        installDownloadSupport(wv)
 
         if (!isPopup) {
             wv.webViewClient = MainWebViewClient()
@@ -211,6 +399,249 @@ class IsolatedSession(
         }
 
         return wv
+    }
+
+    private fun emitDownloadStatus(message: String, showToast: Boolean = false) {
+        AppPaths.log("$email: $message")
+        handler.post {
+            onStatus(message)
+            if (showToast) {
+                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun sanitizeFileName(raw: String, mimeType: String?, url: String?): String {
+        var name = raw.trim().replace(Regex("[/\\\\:*?\"<>|\\x00]"), "_")
+        if (name.isBlank() || name == "blob" || name == "download" || name == "Unknown") {
+            val seg = runCatching { Uri.parse(url).lastPathSegment }.getOrNull().orEmpty()
+                .replace(Regex("[/\\\\:*?\"<>|\\x00]"), "_")
+            name = seg.ifBlank {
+                if (mimeType?.startsWith("video/", ignoreCase = true) == true) "muse-video" else "download"
+            }
+        }
+        if (!name.contains(".")) {
+            val m = mimeType?.lowercase(Locale.US).orEmpty()
+            val ext = when {
+                m.startsWith("video/mp4") -> "mp4"
+                m.startsWith("video/webm") -> "webm"
+                m.startsWith("video/quicktime") -> "mov"
+                m.startsWith("video/x-m4v") -> "m4v"
+                m.startsWith("image/png") -> "png"
+                m.startsWith("image/jpeg") -> "jpg"
+                m.startsWith("image/webp") -> "webp"
+                m.startsWith("image/gif") -> "gif"
+                m.startsWith("audio/mpeg") -> "mp3"
+                m.startsWith("audio/mp4") -> "m4a"
+                m.startsWith("audio/wav") -> "wav"
+                else -> null
+            }
+            if (ext != null) name = "$name.$ext"
+        }
+        return name
+    }
+
+    private fun enqueueHttpDownload(
+        wv: WebView,
+        url: String,
+        suggestedName: String = "",
+        contentDisposition: String? = null,
+        mimeType: String? = null,
+        userAgent: String? = null
+    ) {
+        runCatching {
+            val uri = Uri.parse(url)
+            val guessed = suggestedName.ifBlank {
+                URLUtil.guessFileName(url, contentDisposition, mimeType)
+            }
+            val fileName = sanitizeFileName(guessed, mimeType, url)
+            val req = DownloadManager.Request(uri).apply {
+                setTitle(fileName)
+                setDescription("上号器2.0 下载")
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                val effectiveMime = mimeType?.takeIf { it.isNotBlank() }
+                if (effectiveMime != null) setMimeType(effectiveMime)
+                val ua = userAgent?.takeIf { it.isNotBlank() } ?: wv.settings.userAgentString
+                if (!ua.isNullOrBlank()) addRequestHeader("User-Agent", ua)
+                val cookies = cookieManager.getCookie(url)
+                if (!cookies.isNullOrBlank()) addRequestHeader("Cookie", cookies)
+                val referer = wv.url
+                if (!referer.isNullOrBlank()) addRequestHeader("Referer", referer)
+                runCatching {
+                    setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                }.onFailure {
+                    setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, fileName)
+                }
+            }
+            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            dm.enqueue(req)
+            emitDownloadStatus("开始下载: $fileName", showToast = true)
+        }.onFailure { ex ->
+            emitDownloadStatus("下载失败: ${ex.message}", showToast = true)
+        }
+    }
+
+    private fun saveTempFileToDownloads(tempFile: File, fileName: String, mimeType: String) {
+        val safeMime = mimeType.ifBlank {
+            when {
+                fileName.endsWith(".mp4", true) -> "video/mp4"
+                fileName.endsWith(".webm", true) -> "video/webm"
+                fileName.endsWith(".mov", true) -> "video/quicktime"
+                fileName.endsWith(".png", true) -> "image/png"
+                fileName.endsWith(".jpg", true) || fileName.endsWith(".jpeg", true) -> "image/jpeg"
+                else -> "application/octet-stream"
+            }
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                    put(MediaStore.Downloads.MIME_TYPE, safeMime)
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val resolver = context.contentResolver
+                val destUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IllegalStateException("无法创建下载文件")
+                resolver.openOutputStream(destUri)?.use { out ->
+                    tempFile.inputStream().use { input -> input.copyTo(out) }
+                } ?: throw IllegalStateException("无法写入下载文件")
+                values.clear()
+                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                resolver.update(destUri, values, null, null)
+            } else {
+                val targetDir = runCatching {
+                    @Suppress("DEPRECATION")
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).apply { mkdirs() }
+                }.getOrNull()?.takeIf { it.exists() && it.canWrite() }
+                    ?: context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.apply { mkdirs() }
+                    ?: File(context.filesDir, "downloads").apply { mkdirs() }
+                var dest = File(targetDir, fileName)
+                if (dest.exists()) {
+                    val base = fileName.substringBeforeLast('.', fileName)
+                    val ext = fileName.substringAfterLast('.', "")
+                    val suffix = System.currentTimeMillis()
+                    dest = File(targetDir, if (ext.isNotEmpty() && ext != fileName) "${base}_$suffix.$ext" else "${base}_$suffix")
+                }
+                tempFile.inputStream().use { input ->
+                    FileOutputStream(dest).use { out -> input.copyTo(out) }
+                }
+            }
+            emitDownloadStatus("已保存到下载目录: $fileName", showToast = true)
+        } catch (ex: Exception) {
+            emitDownloadStatus("保存失败: ${ex.message}", showToast = true)
+        } finally {
+            runCatching { tempFile.delete() }
+        }
+    }
+
+    private fun startDownloadInWebView(wv: WebView, url: String, suggestedName: String = "") {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) {
+            emitDownloadStatus("未检测到可保存的视频", showToast = true)
+            return
+        }
+        if (trimmed.startsWith("blob:") || trimmed.startsWith("data:")) {
+            val u = JSONObject.quote(trimmed)
+            val n = JSONObject.quote(suggestedName)
+            handler.post {
+                wv.evaluateJavascript("window.__museStreamDownload && window.__museStreamDownload($u, $n);", null)
+            }
+        } else if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            enqueueHttpDownload(wv, trimmed, suggestedName = suggestedName)
+        } else {
+            emitDownloadStatus("不支持的下载地址", showToast = true)
+        }
+    }
+
+    fun downloadCurrentVideo(targetWebView: WebView = webView) {
+        targetWebView.evaluateJavascript(
+            "window.__museGetContextVideoSrc ? window.__museGetContextVideoSrc() : ''"
+        ) { raw ->
+            val src = runCatching {
+                if (raw.isNullOrBlank() || raw == "null") "" else JSONObject("{\"v\":$raw}").getString("v")
+            }.getOrDefault("")
+            if (src.isBlank()) {
+                emitDownloadStatus("当前页面未检测到可保存的视频", showToast = true)
+            } else {
+                startDownloadInWebView(targetWebView, src)
+            }
+        }
+    }
+
+    private fun installDownloadSupport(wv: WebView) {
+        wv.addJavascriptInterface(DownloadJsBridge(wv), DOWNLOAD_BRIDGE_NAME)
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            runCatching {
+                WebViewCompat.addDocumentStartJavaScript(wv, DOWNLOAD_HOOK_SCRIPT, ALL_ORIGINS)
+            }.onFailure { ex ->
+                AppPaths.log("$email: addDocumentStartJavaScript(download) failed: ${ex.message}")
+            }
+        }
+        wv.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            if (url.isNullOrBlank()) return@setDownloadListener
+            if (url.startsWith("blob:") || url.startsWith("data:")) {
+                val suggested = sanitizeFileName("", mimetype, url)
+                startDownloadInWebView(wv, url, suggestedName = suggested)
+            } else {
+                enqueueHttpDownload(
+                    wv = wv,
+                    url = url,
+                    contentDisposition = contentDisposition,
+                    mimeType = mimetype,
+                    userAgent = userAgent
+                )
+            }
+        }
+    }
+
+    private inner class DownloadJsBridge(private val targetWebView: WebView) {
+        @JavascriptInterface
+        fun onDownloadUrl(url: String, filename: String) {
+            handler.post {
+                enqueueHttpDownload(targetWebView, url, suggestedName = filename)
+            }
+        }
+
+        @JavascriptInterface
+        fun onDownloadStart(id: String, filename: String, mime: String) {
+            val safeName = sanitizeFileName(filename, mime, null)
+            val tmp = File(context.cacheDir, "muse_dl_${UUID.randomUUID()}.tmp")
+            runCatching {
+                val fos = FileOutputStream(tmp)
+                streamedDownloads[id] = StreamedDownload(safeName, mime, tmp, fos)
+                emitDownloadStatus("正在读取: $safeName")
+            }.onFailure { ex ->
+                emitDownloadStatus("下载失败: ${ex.message}", showToast = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun onDownloadChunk(id: String, base64Data: String) {
+            val dl = streamedDownloads[id] ?: return
+            runCatching {
+                val bytes = Base64.decode(base64Data, Base64.DEFAULT)
+                dl.output.write(bytes)
+            }
+        }
+
+        @JavascriptInterface
+        fun onDownloadFinish(id: String) {
+            val dl = streamedDownloads.remove(id) ?: return
+            runCatching { dl.output.flush() }
+            runCatching { dl.output.close() }
+            saveTempFileToDownloads(dl.tempFile, dl.fileName, dl.mimeType)
+        }
+
+        @JavascriptInterface
+        fun onDownloadError(id: String, message: String) {
+            val dl = streamedDownloads.remove(id)
+            if (dl != null) {
+                runCatching { dl.output.close() }
+                runCatching { dl.tempFile.delete() }
+            }
+            emitDownloadStatus("下载失败: $message", showToast = true)
+        }
     }
 
     private fun buildRestoreScript(): String? {
@@ -458,7 +889,14 @@ class IsolatedSession(
         val popup = PopupSession(
             webView = popupWebView,
             accountLabel = accountLabel,
-            initialUrl = ""
+            initialUrl = "",
+            onDownloadMedia = { url ->
+                if (url.isNotBlank()) {
+                    startDownloadInWebView(popupWebView, url)
+                } else {
+                    downloadCurrentVideo(popupWebView)
+                }
+            }
         )
 
         popupWebView.webViewClient = object : WebViewClient() {
@@ -466,10 +904,11 @@ class IsolatedSession(
                 popup.isLoading = true
                 if (!url.isNullOrBlank()) popup.currentUrl = url
                 popup.syncNavState()
-                if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) &&
-                    url?.contains("muse.ai", ignoreCase = true) == true
-                ) {
-                    buildRestoreScript()?.let { view?.evaluateJavascript(it, null) }
+                if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                    view?.evaluateJavascript(DOWNLOAD_HOOK_SCRIPT, null)
+                    if (url?.contains("muse.ai", ignoreCase = true) == true) {
+                        buildRestoreScript()?.let { view?.evaluateJavascript(it, null) }
+                    }
                 }
             }
 
@@ -533,6 +972,7 @@ class IsolatedSession(
         popups.clear()
 
         runCatching {
+            webView.removeJavascriptInterface(DOWNLOAD_BRIDGE_NAME)
             (webView.parent as? ViewGroup)?.removeView(webView)
             webView.stopLoading()
             webView.destroy()
@@ -552,11 +992,11 @@ class IsolatedSession(
             if (!url.isNullOrBlank()) currentUrl = url
             canGoBack = view?.canGoBack() == true
             canGoForward = view?.canGoForward() == true
-            if (!isBlank &&
-                !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) &&
-                url?.contains("muse.ai", ignoreCase = true) == true
-            ) {
-                buildRestoreScript()?.let { view?.evaluateJavascript(it, null) }
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                view?.evaluateJavascript(DOWNLOAD_HOOK_SCRIPT, null)
+                if (!isBlank && url?.contains("muse.ai", ignoreCase = true) == true) {
+                    buildRestoreScript()?.let { view?.evaluateJavascript(it, null) }
+                }
             }
         }
 
