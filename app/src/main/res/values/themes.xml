@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.MuseSwitcher" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#F6F7FF</item>
+        <item name="android:navigationBarColor">#ECEFFF</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowBackground">#F6F7FF</item>
+    </style>
+</resources>

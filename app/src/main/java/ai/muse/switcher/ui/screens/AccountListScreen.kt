@@ -1,0 +1,529 @@
+package ai.muse.switcher.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tab
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import ai.muse.switcher.R
+import ai.muse.switcher.data.Account
+import ai.muse.switcher.data.QuotaInfo
+import ai.muse.switcher.ui.theme.MuseColors
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class AccountUiState(
+    val account: Account,
+    val quota: QuotaInfo?,
+    val isActive: Boolean,
+    val loginOk: Boolean?,
+    val deviceExpiryText: String?,
+    val hasDeviceId: Boolean
+)
+
+@Composable
+fun AccountListScreen(
+    items: List<AccountUiState>,
+    totalCount: Int,
+    activeCount: Int,
+    searchQuery: String,
+    multiProfileSupported: Boolean,
+    isRefreshingQuotas: Boolean,
+    statusMessage: String,
+    onSearchChange: (String) -> Unit,
+    onOpenAccount: (Account) -> Unit,
+    onOpenBlank: () -> Unit,
+    onOpenImport: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onRefreshAllQuotas: () -> Unit,
+    onRefreshSingleQuota: (Account) -> Unit,
+    onResetAccount: (Account) -> Unit,
+    onExportCookie: (Account) -> Unit,
+    onRenameAccount: (Account) -> Unit,
+    onDeleteAccount: (Account) -> Unit,
+    onMoveAccount: (Account, Int) -> Unit
+) {
+    val bgBrush = Brush.linearGradient(listOf(MuseColors.BgStart, MuseColors.BgEnd))
+
+    Scaffold(
+        containerColor = Color.Transparent,
+        floatingActionButton = {
+            FloatingActionButton(
+                onClick = onOpenImport,
+                containerColor = MuseColors.AccentBlue,
+                contentColor = Color.White,
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = "导入")
+            }
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(bgBrush)
+                .padding(padding)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // 顶部卡片栏
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MuseColors.CardBg,
+                border = BorderStroke(1.dp, MuseColors.CardBorder),
+                shadowElevation = 2.dp
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.app_icon),
+                        contentDescription = "上号器 2.0",
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "上号器 2.0",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MuseColors.TextPrimary
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (multiProfileSupported) MuseColors.AccentBlueSoft
+                                        else MuseColors.StatusAmberSoft
+                                    )
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    if (multiProfileSupported) "多Profile" else "兼容模式",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (multiProfileSupported) MuseColors.AccentBlue else MuseColors.StatusAmber
+                                )
+                            }
+                        }
+                        Text(
+                            "$totalCount 个账号 · $activeCount 个已开 · $statusMessage",
+                            fontSize = 11.sp,
+                            color = MuseColors.TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = onOpenBlank) {
+                        Icon(
+                            Icons.Rounded.Tab,
+                            contentDescription = "空白隔离页",
+                            tint = MuseColors.TextPrimary
+                        )
+                    }
+                    IconButton(
+                        onClick = onRefreshAllQuotas,
+                        enabled = !isRefreshingQuotas
+                    ) {
+                        Icon(
+                            Icons.Rounded.Refresh,
+                            contentDescription = "刷全部额度",
+                            tint = if (isRefreshingQuotas) MuseColors.TextMuted else MuseColors.AccentBlue
+                        )
+                    }
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(
+                            Icons.Rounded.Settings,
+                            contentDescription = "设置",
+                            tint = MuseColors.TextPrimary
+                        )
+                    }
+                }
+            }
+
+            if (isRefreshingQuotas) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                    color = MuseColors.AccentBlue,
+                    trackColor = MuseColors.AccentBlueSoft
+                )
+            }
+
+            // 兼容性提示
+            if (!multiProfileSupported) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MuseColors.StatusAmberSoft,
+                    border = BorderStroke(1.dp, Color(0x33D97706))
+                ) {
+                    Text(
+                        "当前系统 WebView 不支持 Multi-Profile，已自动切换为单会话隔离模式（切换账号时清空重注）。更新 Android System WebView 可启用多账号并行保活。",
+                        fontSize = 11.sp,
+                        color = MuseColors.StatusAmber,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
+            // 搜索框
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchChange,
+                placeholder = { Text("按备注名或邮箱搜索…", fontSize = 13.sp, color = MuseColors.TextMuted) },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onSearchChange("") }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "清除", modifier = Modifier.size(16.dp))
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = Color.White,
+                    unfocusedContainerColor = MuseColors.CardBg,
+                    focusedBorderColor = MuseColors.AccentBlue,
+                    unfocusedBorderColor = MuseColors.CardBorder
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            // 账号列表
+            if (items.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            if (totalCount == 0) "还没有账号" else "未匹配到账号",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MuseColors.TextPrimary
+                        )
+                        Text(
+                            if (totalCount == 0) "点击右下角 + 导入 Cookie 文件或粘贴 JSON" else "换个关键词试试",
+                            fontSize = 12.sp,
+                            color = MuseColors.TextMuted
+                        )
+                        if (totalCount == 0) {
+                            TextButton(onClick = onOpenImport) {
+                                Text("立即导入账号", color = MuseColors.AccentBlue)
+                            }
+                        }
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(bottom = 84.dp)
+                ) {
+                    itemsIndexed(items, key = { _, it -> it.account.email }) { index, item ->
+                        AccountCard(
+                            item = item,
+                            canMoveUp = searchQuery.isBlank() && index > 0,
+                            canMoveDown = searchQuery.isBlank() && index < items.lastIndex,
+                            onClick = { onOpenAccount(item.account) },
+                            onRefreshQuota = { onRefreshSingleQuota(item.account) },
+                            onReset = { onResetAccount(item.account) },
+                            onExport = { onExportCookie(item.account) },
+                            onRename = { onRenameAccount(item.account) },
+                            onDelete = { onDeleteAccount(item.account) },
+                            onMoveUp = { onMoveAccount(item.account, -1) },
+                            onMoveDown = { onMoveAccount(item.account, +1) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountCard(
+    item: AccountUiState,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onClick: () -> Unit,
+    onRefreshQuota: () -> Unit,
+    onReset: () -> Unit,
+    onExport: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    val account = item.account
+    val quota = item.quota
+
+    val dotColor = when {
+        item.loginOk == true -> MuseColors.StatusGreen
+        item.loginOk == false -> MuseColors.StatusRed
+        item.isActive -> MuseColors.AccentBlue
+        else -> MuseColors.DotIdle
+    }
+
+    val borderColor = if (item.isActive) MuseColors.AccentBlue.copy(alpha = 0.45f) else MuseColors.CardBorder
+    val bgColor = if (item.isActive) MuseColors.SelectedCardBg else MuseColors.CardBg
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor),
+        shadowElevation = if (item.isActive) 2.dp else 1.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
+        Column(modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(dotColor)
+                )
+                Spacer(Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            account.displayName,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MuseColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (item.isActive) {
+                            Spacer(Modifier.width(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(MuseColors.AccentBlueSoft)
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            ) {
+                                Text("已开", fontSize = 9.sp, color = MuseColors.AccentBlue)
+                            }
+                        }
+                        if (item.hasDeviceId) {
+                            Spacer(Modifier.width(4.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(MuseColors.StatusGreenSoft)
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            ) {
+                                Text("ID", fontSize = 9.sp, color = MuseColors.StatusGreen)
+                            }
+                        }
+                    }
+
+                    if (!account.name.isNullOrBlank() && account.name != account.email) {
+                        Text(
+                            account.email,
+                            fontSize = 11.sp,
+                            color = MuseColors.TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val quotaText = when {
+                            quota == null -> "未查额度"
+                            quota.ok -> quota.text
+                            else -> quota.error ?: "失败"
+                        }
+                        val quotaColor = when {
+                            quota == null -> MuseColors.TextMuted
+                            !quota.ok -> MuseColors.StatusRed
+                            quota.percent != null && quota.percent <= 15 -> MuseColors.StatusRed
+                            quota.percent != null && quota.percent <= 40 -> MuseColors.StatusAmber
+                            else -> MuseColors.StatusGreen
+                        }
+                        Text(
+                            quotaText,
+                            fontSize = 11.sp,
+                            color = quotaColor,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+
+                        if (!item.deviceExpiryText.isNullOrBlank()) {
+                            Text(
+                                "凭证至 ${item.deviceExpiryText}",
+                                fontSize = 10.sp,
+                                color = MuseColors.TextMuted,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                Box {
+                    IconButton(onClick = { menuExpanded = true }) {
+                        Icon(
+                            Icons.Rounded.MoreVert,
+                            contentDescription = "更多操作",
+                            tint = MuseColors.TextMuted
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("打开内置页") },
+                            leadingIcon = { Icon(Icons.Rounded.OpenInBrowser, null) },
+                            onClick = { menuExpanded = false; onClick() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("清空重登") },
+                            leadingIcon = { Icon(Icons.Rounded.RestartAlt, null) },
+                            onClick = { menuExpanded = false; onReset() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("刷额度") },
+                            leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
+                            onClick = { menuExpanded = false; onRefreshQuota() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("导出 Cookie") },
+                            leadingIcon = { Icon(Icons.Rounded.Download, null) },
+                            onClick = { menuExpanded = false; onExport() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("修改备注名") },
+                            leadingIcon = { Icon(Icons.Rounded.Edit, null) },
+                            onClick = { menuExpanded = false; onRename() }
+                        )
+                        if (canMoveUp) {
+                            DropdownMenuItem(
+                                text = { Text("上移") },
+                                leadingIcon = { Icon(Icons.Rounded.ArrowUpward, null) },
+                                onClick = { menuExpanded = false; onMoveUp() }
+                            )
+                        }
+                        if (canMoveDown) {
+                            DropdownMenuItem(
+                                text = { Text("下移") },
+                                leadingIcon = { Icon(Icons.Rounded.ArrowDownward, null) },
+                                onClick = { menuExpanded = false; onMoveDown() }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("删除账号", color = MuseColors.StatusRed) },
+                            leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = MuseColors.StatusRed) },
+                            onClick = { menuExpanded = false; onDelete() }
+                        )
+                    }
+                }
+            }
+
+            if (quota != null && quota.ok && quota.percent != null) {
+                Spacer(Modifier.height(6.dp))
+                val barColor = when {
+                    quota.percent <= 15 -> MuseColors.StatusRed
+                    quota.percent <= 40 -> MuseColors.StatusAmber
+                    else -> MuseColors.StatusGreen
+                }
+                LinearProgressIndicator(
+                    progress = { (quota.percent / 100f).coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 6.dp)
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                    color = barColor,
+                    trackColor = Color(0xFFE5E7EB)
+                )
+            }
+        }
+    }
+}
+
+fun formatExpiryShort(epochSec: Long): String {
+    return SimpleDateFormat("MM-dd", Locale.US).format(Date(epochSec * 1000L))
+}
