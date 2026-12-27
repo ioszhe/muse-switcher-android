@@ -46,14 +46,21 @@ jobs:
       - name: Prepare APK artifact
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/muse-switcher-android-v2.0.1.apk
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" == v* ]]; then
+            APK="muse-switcher-android-${TAG}.apk"
+          else
+            APK="muse-switcher-android-v2.0.2.apk"
+          fi
+          cp app/build/outputs/apk/release/app-release.apk "dist/${APK}"
+          echo "APK_NAME=${APK}" >> "$GITHUB_ENV"
           ls -lh dist/
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: muse-switcher-android-apk
-          path: dist/muse-switcher-android-v2.0.1.apk
+          path: dist/*.apk
           retention-days: 30
 
       - name: Publish GitHub Release on tag push
@@ -61,25 +68,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cat <<'EOF' > /tmp/release-notes.md
-          ## 更新内容 (v2.0.1)
+          TAG="${GITHUB_REF_NAME}"
+          VER="${TAG#v}"
+          cat <<EOF > /tmp/release-notes.md
+          ## 更新内容 (${TAG})
 
-          - 首个 Android 原生版本（**Kotlin + Jetpack Compose + `androidx.webkit:1.11.0` Multi-Profile**）
-          - 系统 WebView 支持时，每个账号独立 `Profile`、`CookieManager` 与 `WebStorage` 并行隔离；老版本 WebView 自动降级为单会话兼容模式
-          - 隔离弹窗（`onCreateWindow`）：共享同一 `Profile`（保留 `window.opener` 与 Cookie），带前进/后退、实时地址栏、复制链接与刷新
-          - `muse.ai` 专属 `localStorage` 持久化，保护 `hatch:debug:device-id`
-          - 「清空重登」保留设备 ID 与设备凭证 Cookie（`datr`、`hatch_native_auth_device`、`__Host-hatch_one_tap`、`ig_did`）
-          - 纯 `OkHttp` 额度查询（仅携带 `muse.ai` 域名 Cookie，HTTP 409 自动发现新 Action ID）
-          - 支持文件/剪贴板导入导出（兼容 UTF-8 BOM）、搜索、备注名、上下移排序、空白隔离页与日志查看；已禁用云备份（`allowBackup="false"`）
+          - **支持隔离页与弹窗保存视频**：
+            - 接入 \`setDownloadListener\`：\`http(s)\` 链接走系统 \`DownloadManager\` 并携带当前隔离 Profile 的 \`Cookie\`、\`User-Agent\`、\`Referer\`
+            - 新增 \`DownloadJsBridge\` 与 \`DOWNLOAD_HOOK_SCRIPT\`：拦截 \`blob:\` / \`data:\` 与跨域 \`<a download>\`，读取期间延迟 \`revokeObjectURL\`，512 KB 分块写入缓存后保存至 \`MediaStore.Downloads\`（Android 10+ 免存储权限）或下载目录
+            - 浏览器菜单新增「保存当前视频」入口；弹窗直接打开视频地址时显示下载按钮
+          - 补充 \`WRITE_EXTERNAL_STORAGE\`（仅限 \`maxSdkVersion="28"\` 兼容旧系统）
+          - 保留 Multi-Profile 隔离、\`meta.com\` 弹窗同步、「清空重登」保留设备 ID、额度查询等既有功能
 
           ### 安装说明
-          - 附件 APK（`muse-switcher-android-v2.0.1.apk`）使用 debug 签名回退构建，可直接安装到 Android 8.0+ 手机体验
+          - 附件 APK（\`${APK_NAME}\`）使用 debug 签名回退构建，可直接安装到 Android 8.0+ 手机体验
           EOF
-          TAG="${GITHUB_REF_NAME}"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/muse-switcher-android-v2.0.1.apk --clobber
+            gh release upload "$TAG" "dist/${APK_NAME}" --clobber
           else
-            gh release create "$TAG" dist/muse-switcher-android-v2.0.1.apk \
-              --title "上号器 2.0.1 (Android)" \
+            gh release create "$TAG" "dist/${APK_NAME}" \
+              --title "上号器 ${VER} (Android)" \
               --notes-file /tmp/release-notes.md
           fi
