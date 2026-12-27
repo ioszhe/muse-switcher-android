@@ -178,7 +178,9 @@ fun SettingsDialog(
     keepAlive: Int,
     multiProfileSupported: Boolean,
     webViewVersionText: String,
+    isRefreshingQuotas: Boolean,
     onKeepAliveChange: (Int) -> Unit,
+    onRefreshAllQuotas: () -> Unit,
     onOpenLogs: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -247,6 +249,17 @@ fun SettingsDialog(
                             color = MuseColors.TextMuted
                         )
                     }
+                }
+
+                FilledTonalButton(
+                    onClick = {
+                        onRefreshAllQuotas()
+                        onDismiss()
+                    },
+                    enabled = !isRefreshingQuotas,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (isRefreshingQuotas) "正在批量刷新额度…" else "批量刷全部额度")
                 }
 
                 FilledTonalButton(

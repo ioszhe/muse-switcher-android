@@ -93,7 +93,7 @@ fun AccountListScreen(
     onOpenBlank: () -> Unit,
     onOpenImport: () -> Unit,
     onOpenSettings: () -> Unit,
-    onRefreshAllQuotas: () -> Unit,
+    onRefreshAccounts: () -> Unit,
     onRefreshSingleQuota: (Account) -> Unit,
     onResetAccount: (Account) -> Unit,
     onExportCookie: (Account) -> Unit,
@@ -186,14 +186,11 @@ fun AccountListScreen(
                             tint = MuseColors.TextPrimary
                         )
                     }
-                    IconButton(
-                        onClick = onRefreshAllQuotas,
-                        enabled = !isRefreshingQuotas
-                    ) {
+                    IconButton(onClick = onRefreshAccounts) {
                         Icon(
                             Icons.Rounded.Refresh,
-                            contentDescription = "刷全部额度",
-                            tint = if (isRefreshingQuotas) MuseColors.TextMuted else MuseColors.AccentBlue
+                            contentDescription = "刷新账号状态",
+                            tint = MuseColors.AccentBlue
                         )
                     }
                     IconButton(onClick = onOpenSettings) {
@@ -412,7 +409,7 @@ private fun AccountCard(
                     ) {
                         val quotaText = when {
                             quota == null -> "未查额度"
-                            quota.ok -> quota.text
+                            quota.ok -> quota.listDisplayText()
                             else -> quota.error ?: "失败"
                         }
                         val quotaColor = when {

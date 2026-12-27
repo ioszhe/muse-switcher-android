@@ -280,6 +280,15 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        fun refreshAccountsStatus() {
+            sessionPool.persistAll()
+            val reloaded = StoreService.loadAccounts()
+            accounts.clear()
+            accounts.addAll(reloaded)
+            poolTick++
+            statusMessage = "已刷新账号状态"
+        }
+
         fun refreshAllQuotas() {
             if (isRefreshingQuotas) return
             scope.launch {
@@ -378,7 +387,7 @@ class MainActivity : ComponentActivity() {
                 },
                 onOpenImport = { showImportDialog = true },
                 onOpenSettings = { showSettingsDialog = true },
-                onRefreshAllQuotas = { refreshAllQuotas() },
+                onRefreshAccounts = { refreshAccountsStatus() },
                 onRefreshSingleQuota = { refreshSingleQuota(it) },
                 onResetAccount = { resetTarget = it },
                 onExportCookie = { acc ->
@@ -485,11 +494,13 @@ class MainActivity : ComponentActivity() {
                 keepAlive = keepAlive,
                 multiProfileSupported = sessionPool.multiProfileSupported,
                 webViewVersionText = getWebViewVersionLabel(),
+                isRefreshingQuotas = isRefreshingQuotas,
                 onKeepAliveChange = { next ->
                     keepAlive = next
                     sessionPool.keepAlive = next
                     StoreService.saveConfig(AppConfig(keepAlive = next))
                 },
+                onRefreshAllQuotas = { refreshAllQuotas() },
                 onOpenLogs = {
                     showSettingsDialog = false
                     logText = AppPaths.readRecentLogs()

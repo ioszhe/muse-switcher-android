@@ -29,7 +29,38 @@ data class QuotaInfo(
     val status: String = "",
     val ts: Long = 0L,
     val error: String? = null
-)
+) {
+    fun remainingTokensLabel(): String? {
+        val raw = extra.trim()
+        if (raw.isEmpty()) return null
+        val m = TOKENS_LEFT_REGEX.find(raw)
+        if (m != null) {
+            val num = m.groupValues[1].replace(" ", "")
+            return "剩${num} tokens"
+        }
+        val m2 = FALLBACK_LEFT_REGEX.find(raw)
+        if (m2 != null) {
+            val inner = m2.groupValues[1].trim()
+            if (inner.isNotEmpty()) return inner
+        }
+        return null
+    }
+
+    fun listDisplayText(): String {
+        val base = text.trim()
+        val rem = remainingTokensLabel()
+        return if (!rem.isNullOrEmpty()) {
+            if (base.isEmpty()) rem else "$base · $rem"
+        } else {
+            base
+        }
+    }
+
+    companion object {
+        private val TOKENS_LEFT_REGEX = Regex("\\(([\\d.,]+\\s*[KMBT]?)\\s*tokens?\\s*left\\)", RegexOption.IGNORE_CASE)
+        private val FALLBACK_LEFT_REGEX = Regex("\\(([^)]*left[^)]*)\\)", RegexOption.IGNORE_CASE)
+    }
+}
 
 data class CookieItem(
     val name: String,
