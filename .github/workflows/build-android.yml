@@ -35,13 +35,43 @@ jobs:
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           fi
 
-      - name: Build APK (release with fallback debug signing)
+      - name: Decode release keystore from secrets
         env:
-          ANDROID_KEYSTORE_PATH: ${{ secrets.ANDROID_KEYSTORE_PATH }}
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PW: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | tr -d '\r\n' | base64 -d > "$RUNNER_TEMP/release-keystore.jks"
+            test -s "$RUNNER_TEMP/release-keystore.jks"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release-keystore.jks" >> "$GITHUB_ENV"
+            echo "Release keystore decoded."
+            keytool -list -v -keystore "$RUNNER_TEMP/release-keystore.jks" -storepass "$KEYSTORE_PW" -alias "$KEY_ALIAS" | grep -E "Alias name:|Valid from:|SHA256:"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "::error::Missing ANDROID_KEYSTORE_BASE64 secret for tagged release build; refusing to publish with ephemeral debug key."
+            exit 1
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 not set; falling back to debug signing for non-release build."
+          fi
+
+      - name: Build APK (release)
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ env.ANDROID_KEYSTORE_PATH }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle --no-daemon :app:assembleRelease
+
+      - name: Verify APK signing fingerprint
+        run: |
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk | head -n 10
+          fi
+
+      - name: Cleanup release keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release-keystore.jks"
 
       - name: Prepare APK artifact
         run: |
@@ -81,10 +111,12 @@ jobs:
           - 保留 Multi-Profile 隔离、\`meta.com\` 弹窗同步、「清空重登」保留设备 ID、额度查询等既有功能
 
           ### 安装说明
-          - 附件 APK（\`${APK_NAME}\`）使用 debug 签名回退构建，可直接安装到 Android 8.0+ 手机体验
+          - 附件 APK（\`${APK_NAME}\`）已使用固定正式签名构建，后续版本可直接覆盖升级（无需再卸载）
+          - 若当前手机安装的是旧版 \`v2.0.1\`（随机 debug 签名），请先备份/导出账号 Cookie 后卸载一次再安装本版；此后所有版本均可无缝升级
           EOF
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "dist/${APK_NAME}" --clobber
+            gh release edit "$TAG" --title "上号器 ${VER} (Android)" --notes-file /tmp/release-notes.md
           else
             gh release create "$TAG" "dist/${APK_NAME}" \
               --title "上号器 ${VER} (Android)" \
