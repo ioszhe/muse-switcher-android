@@ -14,12 +14,16 @@ import android.os.Message
 import android.provider.MediaStore
 import android.util.Base64
 import android.view.ViewGroup
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.JsResult
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.URLUtil
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -141,7 +145,6 @@ class IsolatedSession(
             "https://accountscenter.meta.com/" to ".meta.com"
         )
         private val MUSE_ALLOWED_ORIGINS = setOf("https://muse.ai", "https://*.muse.ai")
-        private val ALL_ORIGINS = setOf("*")
 
         private val DOWNLOAD_HOOK_SCRIPT = """
 (function() {
@@ -576,7 +579,8 @@ class IsolatedSession(
         wv.addJavascriptInterface(DownloadJsBridge(wv), DOWNLOAD_BRIDGE_NAME)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             runCatching {
-                WebViewCompat.addDocumentStartJavaScript(wv, DOWNLOAD_HOOK_SCRIPT, ALL_ORIGINS)
+                // 仅注入 muse.ai 域，避免影响第三方/沙箱隔离的空间 iframe
+                WebViewCompat.addDocumentStartJavaScript(wv, DOWNLOAD_HOOK_SCRIPT, MUSE_ALLOWED_ORIGINS)
             }.onFailure { ex ->
                 AppPaths.log("$email: addDocumentStartJavaScript(download) failed: ${ex.message}")
             }
@@ -907,11 +911,10 @@ class IsolatedSession(
                 popup.isLoading = true
                 if (!url.isNullOrBlank()) popup.currentUrl = url
                 popup.syncNavState()
-                if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) &&
+                    url?.contains("muse.ai", ignoreCase = true) == true) {
                     view?.evaluateJavascript(DOWNLOAD_HOOK_SCRIPT, null)
-                    if (url?.contains("muse.ai", ignoreCase = true) == true) {
-                        buildRestoreScript()?.let { view?.evaluateJavascript(it, null) }
-                    }
+                    buildRestoreScript()?.let { view?.evaluateJavascript(it, null) }
                 }
             }
 
@@ -923,13 +926,40 @@ class IsolatedSession(
 
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val u = request?.url?.toString() ?: return false
-                return !(u.startsWith("https://") || u.startsWith("http://") || u.startsWith("about:"))
+                val allowed = u.startsWith("https://") || u.startsWith("http://") ||
+                    u.startsWith("about:") || u.startsWith("blob:") || u.startsWith("data:")
+                if (!allowed) {
+                    AppPaths.log("$email: popup blocked non-http scheme: $u")
+                }
+                return !allowed
+            }
+
+            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                val isMain = request?.isForMainFrame == true
+                val url = request?.url?.toString().orEmpty()
+                AppPaths.log("$email: popup error(main=$isMain) ${error?.errorCode} ${error?.description} $url")
+            }
+
+            override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, errorResponse: WebResourceResponse?) {
+                val code = errorResponse?.statusCode ?: return
+                if (code >= 400) {
+                    val isMain = request?.isForMainFrame == true
+                    val url = request?.url?.toString().orEmpty()
+                    AppPaths.log("$email: popup httpError(main=$isMain) $code $url")
+                }
             }
         }
 
         popupWebView.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 popup.progress = newProgress
+            }
+
+            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                if (consoleMessage?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                    AppPaths.log("$email: popup console.error ${consoleMessage.message()} (${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})")
+                }
+                return super.onConsoleMessage(consoleMessage)
             }
 
             override fun onCloseWindow(window: WebView?) {
@@ -995,9 +1025,10 @@ class IsolatedSession(
             if (!url.isNullOrBlank()) currentUrl = url
             canGoBack = view?.canGoBack() == true
             canGoForward = view?.canGoForward() == true
-            if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) &&
+                url?.contains("muse.ai", ignoreCase = true) == true) {
                 view?.evaluateJavascript(DOWNLOAD_HOOK_SCRIPT, null)
-                if (!isBlank && url?.contains("muse.ai", ignoreCase = true) == true) {
+                if (!isBlank) {
                     buildRestoreScript()?.let { view?.evaluateJavascript(it, null) }
                 }
             }
@@ -1024,17 +1055,45 @@ class IsolatedSession(
 
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
             val u = request?.url?.toString() ?: return false
-            if (u.startsWith("http://") || u.startsWith("https://") || u.startsWith("about:")) {
+            if (u.startsWith("http://") || u.startsWith("https://") ||
+                u.startsWith("about:") || u.startsWith("blob:") || u.startsWith("data:")) {
                 return false
             }
             AppPaths.log("$email: blocked non-http scheme: $u")
             return true
+        }
+
+        override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+            val isMain = request?.isForMainFrame == true
+            val url = request?.url?.toString().orEmpty()
+            AppPaths.log("$email: webError(main=$isMain) ${error?.errorCode} ${error?.description} $url")
+        }
+
+        override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, errorResponse: WebResourceResponse?) {
+            val code = errorResponse?.statusCode ?: return
+            if (code >= 400) {
+                val isMain = request?.isForMainFrame == true
+                val url = request?.url?.toString().orEmpty()
+                AppPaths.log("$email: httpError(main=$isMain) $code $url")
+            }
+        }
+
+        override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+            AppPaths.log("$email: renderProcessGone didCrash=${detail?.didCrash()}")
+            return false
         }
     }
 
     private inner class MainWebChromeClient : WebChromeClient() {
         override fun onProgressChanged(view: WebView?, newProgress: Int) {
             if (!disposed) progress = newProgress
+        }
+
+        override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+            if (consoleMessage?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                AppPaths.log("$email: console.error ${consoleMessage.message()} (${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})")
+            }
+            return super.onConsoleMessage(consoleMessage)
         }
 
         override fun onCreateWindow(
