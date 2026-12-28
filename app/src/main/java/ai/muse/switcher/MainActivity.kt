@@ -31,9 +31,11 @@ import ai.muse.switcher.data.StoreService
 import ai.muse.switcher.session.IsolatedSession
 import ai.muse.switcher.session.PopupSession
 import ai.muse.switcher.session.SessionPool
+import ai.muse.switcher.ui.components.ChangeEmailDialog
 import ai.muse.switcher.ui.components.ConfirmActionDialog
 import ai.muse.switcher.ui.components.ImportDialog
 import ai.muse.switcher.ui.components.LogViewerDialog
+import ai.muse.switcher.ui.components.PromoteBlankDialog
 import ai.muse.switcher.ui.components.RenameDialog
 import ai.muse.switcher.ui.components.SettingsDialog
 import ai.muse.switcher.ui.screens.AccountListScreen
@@ -141,9 +143,12 @@ class MainActivity : ComponentActivity() {
         var showLogsDialog by remember { mutableStateOf(false) }
         var logText by remember { mutableStateOf("") }
         var renameTarget by remember { mutableStateOf<Account?>(null) }
+        var changeEmailTarget by remember { mutableStateOf<Account?>(null) }
+        var promoteTargetSession by remember { mutableStateOf<IsolatedSession?>(null) }
         var resetTarget by remember { mutableStateOf<Account?>(null) }
         var deleteTarget by remember { mutableStateOf<Account?>(null) }
         var exportTarget by remember { mutableStateOf<Account?>(null) }
+        var exportTargetSession by remember { mutableStateOf<IsolatedSession?>(null) }
 
         // 触发重组引用
         val tick = poolTick
@@ -247,12 +252,20 @@ class MainActivity : ComponentActivity() {
         val exportFileLauncher = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.CreateDocument("text/plain")
         ) { uri ->
-            val target = exportTarget ?: return@rememberLauncherForActivityResult
+            val target = exportTarget
+            val targetSession = exportTargetSession
             exportTarget = null
+            exportTargetSession = null
             if (uri == null) return@rememberLauncherForActivityResult
-            sessionPool.persistAll()
-            val rtFile = AppPaths.ensureRuntimeCookie(target)
-            val cookies = StoreService.loadCookies(rtFile)
+            val cookies = when {
+                target != null -> {
+                    sessionPool.persistAll()
+                    val rtFile = AppPaths.ensureRuntimeCookie(target)
+                    StoreService.loadCookies(rtFile)
+                }
+                targetSession != null -> targetSession.exportCookies()
+                else -> return@rememberLauncherForActivityResult
+            }
             val serialized = StoreService.serializeCookies(cookies)
             runCatching {
                 contentResolver.openOutputStream(uri)?.use { out ->
@@ -331,7 +344,22 @@ class MainActivity : ComponentActivity() {
                 onExportCookie = {
                     if (currentAccount != null) {
                         exportTarget = currentAccount
+                        exportTargetSession = null
                         exportFileLauncher.launch("${currentAccount.email}.txt")
+                    } else if (currentSession.isBlank) {
+                        exportTarget = null
+                        exportTargetSession = currentSession
+                        exportFileLauncher.launch("${currentSession.email}.txt")
+                    }
+                },
+                onPromoteBlank = {
+                    if (currentSession.isBlank) {
+                        promoteTargetSession = currentSession
+                    }
+                },
+                onChangeEmail = {
+                    if (currentAccount != null) {
+                        changeEmailTarget = currentAccount
                     }
                 },
                 onCloseSession = {
@@ -395,6 +423,7 @@ class MainActivity : ComponentActivity() {
                     exportFileLauncher.launch("${acc.email}.txt")
                 },
                 onRenameAccount = { renameTarget = it },
+                onChangeEmail = { changeEmailTarget = it },
                 onDeleteAccount = { deleteTarget = it },
                 onMoveAccount = { acc, delta ->
                     val idx = accounts.indexOfFirst { it.email == acc.email }
@@ -447,6 +476,131 @@ class MainActivity : ComponentActivity() {
                         saveAccounts()
                     }
                     renameTarget = null
+                }
+            )
+        }
+
+        changeEmailTarget?.let { acc ->
+            ChangeEmailDialog(
+                currentEmail = acc.email,
+                existingEmails = accounts.map { it.email }.toSet(),
+                onDismiss = { changeEmailTarget = null },
+                onConfirm = { newEmail ->
+                    changeEmailTarget = null
+                    val oldEmail = acc.email
+                    if (oldEmail == newEmail) return@ChangeEmailDialog
+                    val live = sessionPool.getSession(oldEmail)
+                    val wasOpen = live != null
+                    val resumeUrl = live?.currentUrl?.trim()?.takeIf {
+                        it.startsWith("http://", ignoreCase = true) ||
+                            it.startsWith("https://", ignoreCase = true)
+                    } ?: IsolatedSession.MUSE_URL
+                    val finishRename: (List<ai.muse.switcher.data.CookieItem>?, String?) -> Unit = { liveCookies, lsJson ->
+                        val oldImp = AppPaths.importedCookieFile(oldEmail)
+                        val newImp = AppPaths.importedCookieFile(newEmail)
+                        val oldRt = AppPaths.runtimeCookieFile(oldEmail)
+                        val newRt = AppPaths.runtimeCookieFile(newEmail)
+                        var newSecret = acc.secret
+
+                        if (acc.type == "cookie") {
+                            if (oldImp.exists()) {
+                                oldImp.copyTo(newImp, overwrite = true)
+                            } else if (!liveCookies.isNullOrEmpty()) {
+                                StoreService.saveCookies(newImp, liveCookies)
+                            }
+                            if (!liveCookies.isNullOrEmpty()) {
+                                StoreService.saveCookies(newRt, liveCookies)
+                            } else if (oldRt.exists()) {
+                                oldRt.copyTo(newRt, overwrite = true)
+                            } else if (newImp.exists()) {
+                                newImp.copyTo(newRt, overwrite = true)
+                            }
+                            if (acc.secret == oldImp.absolutePath || acc.secret.isBlank()) {
+                                newSecret = newImp.absolutePath
+                            }
+                        }
+
+                        if (!lsJson.isNullOrBlank()) {
+                            StoreService.saveLocalStorageJson(newEmail, lsJson)
+                        } else {
+                            val oldLs = AppPaths.localStorageFile(oldEmail)
+                            if (oldLs.exists()) oldLs.copyTo(AppPaths.localStorageFile(newEmail), overwrite = true)
+                        }
+
+                        sessionPool.deleteProfileData(oldEmail)
+                        val updated = acc.copy(email = newEmail, secret = newSecret)
+                        val idx = accounts.indexOfFirst { it.email == oldEmail }
+                        if (idx >= 0) {
+                            accounts[idx] = updated
+                            saveAccounts()
+                        }
+                        quotas.remove(oldEmail)?.let {
+                            quotas[newEmail] = it
+                            QuotaService.saveCached(quotas.toMap())
+                        }
+                        loginStatusMap.remove(oldEmail)
+                        if (wasOpen && acc.type == "cookie") {
+                            val reopened = sessionPool.openAccount(updated, initialUrl = resumeUrl)
+                            activeSessionKey = reopened.email
+                        } else if (activeSessionKey == oldEmail) {
+                            activeSessionKey = null
+                        }
+                        poolTick++
+                        statusMessage = "已将邮箱修改为 $newEmail"
+                        Toast.makeText(this@MainActivity, "已将邮箱修改为 $newEmail", Toast.LENGTH_SHORT).show()
+                    }
+
+                    if (live != null) {
+                        val liveCookies = live.exportCookies()
+                        live.captureLocalStorageIfMuse { lsJson ->
+                            finishRename(liveCookies, lsJson)
+                        }
+                    } else {
+                        finishRename(null, null)
+                    }
+                }
+            )
+        }
+
+        promoteTargetSession?.let { blankSession ->
+            PromoteBlankDialog(
+                existingEmails = accounts.map { it.email }.toSet(),
+                onDismiss = { promoteTargetSession = null },
+                onConfirm = { newEmail, customName ->
+                    promoteTargetSession = null
+                    val cookies = blankSession.exportCookies()
+                    val cur = blankSession.currentUrl.trim()
+                    val resumeUrl = if (
+                        cur.startsWith("http://", ignoreCase = true) ||
+                        cur.startsWith("https://", ignoreCase = true)
+                    ) cur else IsolatedSession.MUSE_URL
+                    blankSession.captureLocalStorageIfMuse { lsJson ->
+                        val impFile = AppPaths.importedCookieFile(newEmail)
+                        val rtFile = AppPaths.runtimeCookieFile(newEmail)
+                        StoreService.saveCookies(impFile, cookies)
+                        StoreService.saveCookies(rtFile, cookies)
+                        if (!lsJson.isNullOrBlank()) {
+                            StoreService.saveLocalStorageJson(newEmail, lsJson)
+                        }
+                        val newAcc = Account(
+                            email = newEmail,
+                            type = "cookie",
+                            secret = impFile.absolutePath,
+                            lastUsed = System.currentTimeMillis() / 1000L,
+                            name = customName.takeIf { it.isNotBlank() }
+                        )
+                        accounts.add(newAcc)
+                        saveAccounts()
+                        sessionPool.closeSession(blankSession.email, persist = false)
+                        val opened = sessionPool.openAccount(newAcc, initialUrl = resumeUrl)
+                        activeSessionKey = opened.email
+                        statusMessage = "已转为正式账号 $newEmail（${cookies.size} 条 Cookie）"
+                        Toast.makeText(
+                            this@MainActivity,
+                            "已转为正式账号 $newEmail（${cookies.size} 条 Cookie）",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
             )
         }

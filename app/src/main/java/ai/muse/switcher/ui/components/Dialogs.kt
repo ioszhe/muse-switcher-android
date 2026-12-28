@@ -141,6 +141,132 @@ fun RenameDialog(
 }
 
 @Composable
+fun PromoteBlankDialog(
+    existingEmails: Set<String>,
+    onDismiss: () -> Unit,
+    onConfirm: (email: String, customName: String) -> Unit
+) {
+    var email by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("改邮箱并转为正式账号", fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "将当前空白隔离页的 Cookie 与 localStorage（muse.ai）保存为正式持久化账号，后续自动落盘到 imported_cookies/ 与 runtime_cookies/。",
+                    fontSize = 12.sp,
+                    color = MuseColors.TextMuted
+                )
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = {
+                        email = it
+                        errorMsg = null
+                    },
+                    label = { Text("邮箱 / 账号标识") },
+                    placeholder = { Text("例如 user@example.com") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("备注名（可选，留空显示邮箱）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (!errorMsg.isNullOrBlank()) {
+                    Text(errorMsg!!, fontSize = 12.sp, color = MuseColors.StatusRed)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val trimmed = email.trim()
+                    when {
+                        trimmed.isEmpty() -> errorMsg = "邮箱 / 账号标识不能为空"
+                        existingEmails.any { it.equals(trimmed, ignoreCase = true) } ->
+                            errorMsg = "邮箱已存在：$trimmed"
+                        else -> onConfirm(trimmed, name.trim())
+                    }
+                },
+                enabled = email.isNotBlank()
+            ) {
+                Text("保存并转换")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        }
+    )
+}
+
+@Composable
+fun ChangeEmailDialog(
+    currentEmail: String,
+    existingEmails: Set<String>,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var email by remember { mutableStateOf(currentEmail) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("修改邮箱（账号标识）", fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "将同步迁移该账号的 Cookie 文件、localStorage（设备 ID）与额度缓存，并释放旧的隔离 Profile。",
+                    fontSize = 12.sp,
+                    color = MuseColors.TextMuted
+                )
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = {
+                        email = it
+                        errorMsg = null
+                    },
+                    label = { Text("新邮箱 / 账号标识") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (!errorMsg.isNullOrBlank()) {
+                    Text(errorMsg!!, fontSize = 12.sp, color = MuseColors.StatusRed)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val trimmed = email.trim()
+                    when {
+                        trimmed.isEmpty() -> errorMsg = "邮箱 / 账号标识不能为空"
+                        trimmed != currentEmail && existingEmails.any { it != currentEmail && it.equals(trimmed, ignoreCase = true) } ->
+                            errorMsg = "邮箱已存在：$trimmed"
+                        else -> onConfirm(trimmed)
+                    }
+                },
+                enabled = email.isNotBlank()
+            ) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        }
+    )
+}
+
+@Composable
 fun ConfirmActionDialog(
     title: String,
     message: String,

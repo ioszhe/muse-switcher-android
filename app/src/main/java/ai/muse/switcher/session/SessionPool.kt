@@ -36,7 +36,7 @@ class SessionPool(
 
     fun getSession(key: String): IsolatedSession? = sessions[key]
 
-    fun openAccount(account: Account): IsolatedSession {
+    fun openAccount(account: Account, initialUrl: String = IsolatedSession.MUSE_URL): IsolatedSession {
         val existing = sessions[account.email]
         if (existing != null) {
             touch(account.email)
@@ -51,6 +51,7 @@ class SessionPool(
             accountLabel = account.displayName,
             cookieFile = rtFile,
             isBlank = false,
+            initialUrl = initialUrl,
             multiProfileSupported = multiProfileSupported,
             onLoginChecked = { ok -> onLoginChecked(account.email, ok) },
             onStatus = onStatus,

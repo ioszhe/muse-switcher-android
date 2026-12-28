@@ -98,6 +98,7 @@ fun AccountListScreen(
     onResetAccount: (Account) -> Unit,
     onExportCookie: (Account) -> Unit,
     onRenameAccount: (Account) -> Unit,
+    onChangeEmail: (Account) -> Unit,
     onDeleteAccount: (Account) -> Unit,
     onMoveAccount: (Account, Int) -> Unit
 ) {
@@ -300,6 +301,7 @@ fun AccountListScreen(
                             onReset = { onResetAccount(item.account) },
                             onExport = { onExportCookie(item.account) },
                             onRename = { onRenameAccount(item.account) },
+                            onChangeEmail = { onChangeEmail(item.account) },
                             onDelete = { onDeleteAccount(item.account) },
                             onMoveUp = { onMoveAccount(item.account, -1) },
                             onMoveDown = { onMoveAccount(item.account, +1) }
@@ -321,6 +323,7 @@ private fun AccountCard(
     onReset: () -> Unit,
     onExport: () -> Unit,
     onRename: () -> Unit,
+    onChangeEmail: () -> Unit,
     onDelete: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit
@@ -475,6 +478,11 @@ private fun AccountCard(
                             text = { Text("修改备注名") },
                             leadingIcon = { Icon(Icons.Rounded.Edit, null) },
                             onClick = { menuExpanded = false; onRename() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("修改邮箱") },
+                            leadingIcon = { Icon(Icons.Rounded.Edit, null) },
+                            onClick = { menuExpanded = false; onChangeEmail() }
                         )
                         if (canMoveUp) {
                             DropdownMenuItem(

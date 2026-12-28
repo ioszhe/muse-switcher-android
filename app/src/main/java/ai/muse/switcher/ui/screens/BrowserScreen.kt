@@ -21,10 +21,12 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -62,6 +64,8 @@ fun BrowserScreen(
     onResetAccount: () -> Unit,
     onRefreshQuota: () -> Unit,
     onExportCookie: () -> Unit,
+    onPromoteBlank: () -> Unit = {},
+    onChangeEmail: () -> Unit = {},
     onCloseSession: () -> Unit
 ) {
     var urlInput by remember(session.sessionId) { mutableStateOf(session.currentUrl) }
@@ -169,16 +173,29 @@ fun BrowserScreen(
                                     session.downloadCurrentVideo()
                                 }
                             )
-                            if (!session.isBlank) {
+                            if (session.isBlank) {
+                                DropdownMenuItem(
+                                    text = { Text("转为正式账号") },
+                                    leadingIcon = { Icon(Icons.Rounded.Save, null) },
+                                    onClick = { menuExpanded = false; onPromoteBlank() }
+                                )
+                            } else {
                                 DropdownMenuItem(
                                     text = { Text("刷额度") },
                                     leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
                                     onClick = { menuExpanded = false; onRefreshQuota() }
                                 )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("导出 Cookie") },
+                                leadingIcon = { Icon(Icons.Rounded.Download, null) },
+                                onClick = { menuExpanded = false; onExportCookie() }
+                            )
+                            if (!session.isBlank) {
                                 DropdownMenuItem(
-                                    text = { Text("导出 Cookie") },
-                                    leadingIcon = { Icon(Icons.Rounded.Download, null) },
-                                    onClick = { menuExpanded = false; onExportCookie() }
+                                    text = { Text("修改邮箱") },
+                                    leadingIcon = { Icon(Icons.Rounded.Edit, null) },
+                                    onClick = { menuExpanded = false; onChangeEmail() }
                                 )
                                 DropdownMenuItem(
                                     text = { Text("清空重登") },
