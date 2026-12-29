@@ -13,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -26,10 +27,12 @@ import ai.muse.switcher.data.Account
 import ai.muse.switcher.data.AccountSite
 import ai.muse.switcher.data.AppConfig
 import ai.muse.switcher.data.AppPaths
+import ai.muse.switcher.data.AppUpdater
 import ai.muse.switcher.data.GoogleSubFilter
 import ai.muse.switcher.data.QuotaInfo
 import ai.muse.switcher.data.QuotaService
 import ai.muse.switcher.data.StoreService
+import ai.muse.switcher.data.UpdateInfo
 import ai.muse.switcher.data.MuseSyncCrypto
 import ai.muse.switcher.data.WebDavConfig
 import ai.muse.switcher.data.WebDavSyncService
@@ -44,6 +47,8 @@ import ai.muse.switcher.ui.components.LogViewerDialog
 import ai.muse.switcher.ui.components.PromoteBlankDialog
 import ai.muse.switcher.ui.components.RenameDialog
 import ai.muse.switcher.ui.components.SettingsDialog
+import ai.muse.switcher.ui.components.UpdateDialog
+import ai.muse.switcher.ui.components.UpdateDialogState
 import ai.muse.switcher.ui.components.WebDavSyncDialog
 import ai.muse.switcher.ui.screens.AccountListScreen
 import ai.muse.switcher.ui.screens.AccountUiState
@@ -53,6 +58,7 @@ import ai.muse.switcher.ui.screens.PopupDialog
 import ai.muse.switcher.ui.screens.formatExpiryShort
 import ai.muse.switcher.ui.theme.MuseSwitcherTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -169,6 +175,66 @@ class MainActivity : ComponentActivity() {
         var deleteTarget by remember { mutableStateOf<Account?>(null) }
         var exportTarget by remember { mutableStateOf<Account?>(null) }
         var exportTargetSession by remember { mutableStateOf<IsolatedSession?>(null) }
+        var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+        var updateDialogState by remember { mutableStateOf<UpdateDialogState?>(null) }
+        var updateDownloadJob by remember { mutableStateOf<Job?>(null) }
+
+        fun checkForUpdates(silent: Boolean) {
+            if (!silent) {
+                updateDialogState = UpdateDialogState.Checking
+            }
+            scope.launch {
+                val res = AppUpdater.checkLatest()
+                res.onSuccess { info ->
+                    availableUpdate = info
+                    if (!silent) {
+                        updateDialogState = if (info != null) {
+                            UpdateDialogState.Available(info)
+                        } else {
+                            UpdateDialogState.UpToDate
+                        }
+                    }
+                }.onFailure { err ->
+                    if (!silent) {
+                        updateDialogState = UpdateDialogState.Error(err.message ?: "检查更新失败")
+                    }
+                }
+            }
+        }
+
+        fun startUpdateDownload(info: UpdateInfo) {
+            updateDownloadJob?.cancel()
+            updateDialogState = UpdateDialogState.Downloading(info, 0)
+            updateDownloadJob = scope.launch {
+                val res = AppUpdater.downloadApk(
+                    context = this@MainActivity,
+                    info = info,
+                    onProgress = { pct ->
+                        if (updateDialogState is UpdateDialogState.Downloading) {
+                            updateDialogState = UpdateDialogState.Downloading(info, pct)
+                        }
+                    }
+                )
+                res.onSuccess { file ->
+                    val started = runCatching { AppUpdater.installApk(this@MainActivity, file) }.getOrDefault(false)
+                    updateDialogState = UpdateDialogState.ReadyToInstall(
+                        info = info,
+                        apkFile = file,
+                        needPermissionHint = !started
+                    )
+                }.onFailure { err ->
+                    if (err is kotlinx.coroutines.CancellationException) {
+                        updateDialogState = UpdateDialogState.Available(info)
+                    } else {
+                        updateDialogState = UpdateDialogState.Error(err.message ?: "下载安装包失败")
+                    }
+                }
+            }
+        }
+
+        LaunchedEffect(Unit) {
+            checkForUpdates(silent = true)
+        }
 
         // 触发重组引用
         val tick = poolTick
@@ -478,6 +544,15 @@ class MainActivity : ComponentActivity() {
                 multiProfileSupported = sessionPool.multiProfileSupported,
                 isRefreshingQuotas = isRefreshingQuotas,
                 statusMessage = statusMessage,
+                availableUpdateVersion = availableUpdate?.version,
+                onCheckUpdate = {
+                    val cached = availableUpdate
+                    if (cached != null) {
+                        updateDialogState = UpdateDialogState.Available(cached)
+                    } else {
+                        checkForUpdates(silent = false)
+                    }
+                },
                 onSelectGroup = { next ->
                     selectedGroup = next
                     if (next != AccountSite.GOOGLE) selectedGoogleSub = GoogleSubFilter.ALL
@@ -993,6 +1068,29 @@ class MainActivity : ComponentActivity() {
                     logText = "暂无日志"
                 },
                 onDismiss = { showLogsDialog = false }
+            )
+        }
+
+        updateDialogState?.let { state ->
+            UpdateDialog(
+                state = state,
+                onDismiss = {
+                    updateDownloadJob?.cancel()
+                    updateDialogState = null
+                },
+                onRetry = { checkForUpdates(silent = false) },
+                onStartDownload = { startUpdateDownload(it) },
+                onCancelDownload = {
+                    updateDownloadJob?.cancel()
+                    updateDownloadJob = null
+                },
+                onInstallApk = { info, file ->
+                    val started = runCatching { AppUpdater.installApk(this@MainActivity, file) }.getOrDefault(false)
+                    if (!started) {
+                        updateDialogState = UpdateDialogState.ReadyToInstall(info, file, needPermissionHint = true)
+                        Toast.makeText(this@MainActivity, "请先允许安装未知应用，返回后再点立即安装", Toast.LENGTH_LONG).show()
+                    }
+                }
             )
         }
     }

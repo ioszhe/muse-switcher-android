@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -63,6 +64,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import ai.muse.switcher.BuildConfig
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -112,6 +114,8 @@ fun AccountListScreen(
     multiProfileSupported: Boolean,
     isRefreshingQuotas: Boolean,
     statusMessage: String,
+    availableUpdateVersion: String? = null,
+    onCheckUpdate: () -> Unit = {},
     onSelectGroup: (AccountSite?) -> Unit,
     onSelectGoogleSub: (GoogleSubFilter) -> Unit,
     onSearchChange: (String) -> Unit,
@@ -175,44 +179,74 @@ fun AccountListScreen(
                     )
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "上号器 2.0",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MuseColors.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            "$totalCount 个账号 · $activeCount 个已开 · $statusMessage",
-                            fontSize = 11.sp,
-                            color = MuseColors.TextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                "上号器 v${BuildConfig.VERSION_NAME}",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MuseColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                "$totalCount 个账号 · $activeCount 个已开",
+                                fontSize = 11.sp,
+                                color = MuseColors.TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            val hasUpdate = !availableUpdateVersion.isNullOrBlank()
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(
+                                        if (hasUpdate) MuseColors.StatusRed.copy(alpha = 0.12f)
+                                        else MuseColors.AccentBlueSoft
+                                    )
+                                    .clickable { onCheckUpdate() }
+                                    .padding(horizontal = 6.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    if (hasUpdate) "更新 v$availableUpdateVersion" else "检查更新",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (hasUpdate) MuseColors.StatusRed else MuseColors.AccentBlue,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
-                    IconButton(onClick = onOpenBlank) {
+                    IconButton(onClick = onOpenBlank, modifier = Modifier.size(36.dp)) {
                         Icon(
                             Icons.Rounded.Tab,
                             contentDescription = "空白隔离页",
                             tint = MuseColors.TextPrimary
                         )
                     }
-                    IconButton(onClick = onRefreshAccounts) {
+                    IconButton(onClick = onRefreshAccounts, modifier = Modifier.size(36.dp)) {
                         Icon(
                             Icons.Rounded.Refresh,
                             contentDescription = "刷新账号状态",
                             tint = MuseColors.AccentBlue
                         )
                     }
-                    IconButton(onClick = onOpenSync) {
+                    IconButton(onClick = onOpenSync, modifier = Modifier.size(36.dp)) {
                         Icon(
                             Icons.Rounded.CloudSync,
                             contentDescription = "WebDAV 同步",
                             tint = MuseColors.AccentBlue
                         )
                     }
-                    IconButton(onClick = onOpenSettings) {
+                    IconButton(onClick = onOpenSettings, modifier = Modifier.size(36.dp)) {
                         Icon(
                             Icons.Rounded.Settings,
                             contentDescription = "设置",
@@ -510,30 +544,71 @@ private fun AccountCard(
                 )
                 Spacer(Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            account.displayName,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MuseColors.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (item.isActive) {
-                            Spacer(Modifier.width(6.dp))
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(MuseColors.AccentBlueSoft)
-                                    .padding(horizontal = 5.dp, vertical = 1.dp)
-                            ) {
-                                Text("已开", fontSize = 9.sp, color = MuseColors.AccentBlue)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                account.displayName,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MuseColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (item.isActive) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(MuseColors.AccentBlueSoft)
+                                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                                ) {
+                                    Text("已开", fontSize = 9.sp, color = MuseColors.AccentBlue)
+                                }
+                            }
+                            if (item.hasDeviceId && isMuse) {
+                                MiniBadge("ID", MuseColors.StatusGreen, MuseColors.StatusGreenSoft)
+                            }
+                            when (item.site) {
+                                AccountSite.MUSE -> MiniBadge("Muse", MuseColors.SiteMuse, MuseColors.SiteMuseSoft)
+                                AccountSite.GOOGLE -> {
+                                    if (item.googleApps.isEmpty()) {
+                                        MiniBadge("Google", MuseColors.SiteGoogle, MuseColors.SiteGoogleSoft)
+                                    } else {
+                                        if ("gemini" in item.googleApps) {
+                                            MiniBadge("Gemini", MuseColors.SiteGoogle, MuseColors.SiteGoogleSoft)
+                                        }
+                                        if ("antigravity" in item.googleApps) {
+                                            MiniBadge("AGY", MuseColors.SiteAgy, MuseColors.SiteAgySoft)
+                                        }
+                                    }
+                                }
+                                AccountSite.MAIL -> {
+                                    MiniBadge(
+                                        StoreService.mailBadgeLabel(item.resolvedHomeUrl),
+                                        MuseColors.SiteMail,
+                                        MuseColors.SiteMailSoft
+                                    )
+                                }
                             }
                         }
-                        if (item.hasDeviceId && isMuse) {
-                            Spacer(Modifier.width(4.dp))
-                            MiniBadge("ID", MuseColors.StatusGreen, MuseColors.StatusGreenSoft)
+
+                        if (!account.createdBy.isNullOrBlank()) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                account.createdBy,
+                                fontSize = 10.sp,
+                                color = MuseColors.TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 82.dp)
+                            )
                         }
                     }
 
@@ -545,47 +620,6 @@ private fun AccountCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                    }
-
-                    Spacer(Modifier.height(4.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        when (item.site) {
-                            AccountSite.MUSE -> MiniBadge("Muse", MuseColors.SiteMuse, MuseColors.SiteMuseSoft)
-                            AccountSite.GOOGLE -> {
-                                if (item.googleApps.isEmpty()) {
-                                    MiniBadge("Google", MuseColors.SiteGoogle, MuseColors.SiteGoogleSoft)
-                                } else {
-                                    if ("gemini" in item.googleApps) {
-                                        MiniBadge("Gemini", MuseColors.SiteGoogle, MuseColors.SiteGoogleSoft)
-                                    }
-                                    if ("antigravity" in item.googleApps) {
-                                        MiniBadge("AGY", MuseColors.SiteAgy, MuseColors.SiteAgySoft)
-                                    }
-                                }
-                            }
-                            AccountSite.MAIL -> {
-                                MiniBadge(
-                                    StoreService.mailBadgeLabel(item.resolvedHomeUrl),
-                                    MuseColors.SiteMail,
-                                    MuseColors.SiteMailSoft
-                                )
-                            }
-                        }
-
-                        if (!account.createdBy.isNullOrBlank()) {
-                            Spacer(Modifier.weight(1f))
-                            Text(
-                                account.createdBy,
-                                fontSize = 10.sp,
-                                color = MuseColors.TextMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
                     }
 
                     val showMuseQuota = isMuse
