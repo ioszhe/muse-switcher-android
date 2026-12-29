@@ -486,10 +486,14 @@ object StoreService {
             if (name.isEmpty()) continue
 
             val exactKey = normalizedDomainKey(defaultDomain, name)
+            val defHost = defaultDomain.trim().trimStart('.').lowercase(Locale.US)
             val match = byKey[exactKey]
-                ?: byName[name]?.firstOrNull {
-                    it.domain.contains(defaultDomain.trimStart('.'), ignoreCase = true) ||
-                        defaultDomain.contains(it.domain.trimStart('.'), ignoreCase = true)
+                ?: byName[name]?.firstOrNull { cand ->
+                    val cd = cand.domain.trim()
+                    val candHost = cd.trimStart('.').lowercase(Locale.US)
+                    // 仅匹配完全同域，或当前子域命中已有的前导点父域 domain cookie；
+                    // 避免把 accounts.google.com / gemini.google.com 的同名 host-only cookie 互相覆盖或重复克隆。
+                    candHost == defHost || (cd.startsWith(".") && defHost.endsWith(".$candHost"))
                 }
 
             if (match != null) {
@@ -502,7 +506,7 @@ object StoreService {
                         changed = true
                     }
                 }
-            } else {
+            } else if (!byName.containsKey(name) || defaultDomain.startsWith(".")) {
                 val created = CookieItem(
                     name = name,
                     value = value,
@@ -515,6 +519,7 @@ object StoreService {
                 )
                 existing.add(created)
                 byKey[exactKey] = created
+                byName.getOrPut(name) { mutableListOf() }.add(created)
                 changed = true
             }
         }

@@ -18,8 +18,10 @@ import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.JsResult
+import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.URLUtil
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -135,7 +137,9 @@ class IsolatedSession(
     private val onStatus: (String) -> Unit = {},
     private val onError: (String) -> Unit = {},
     private val onOpenPopup: (PopupSession) -> Unit = {},
-    private val onClosePopup: (PopupSession) -> Unit = {}
+    private val onClosePopup: (PopupSession) -> Unit = {},
+    private val onFileChooser: (ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams?) -> Boolean = { _, _ -> false },
+    private val onPermissionRequest: (PermissionRequest) -> Unit = { it.deny() }
 ) {
     private val isMuse: Boolean get() = !isBlank && site == "muse"
     companion object {
@@ -707,16 +711,38 @@ class IsolatedSession(
 
         if (!isMuse) {
             val targetUrl = initialUrl.trim()
-            val existingHeader = if (targetUrl.startsWith("http://", true) || targetUrl.startsWith("https://", true)) {
+            val isGoogle = site == "google"
+            val existingHeader = if (isGoogle) {
+                val h1 = cookieManager.getCookie("https://gemini.google.com/").orEmpty()
+                val h2 = cookieManager.getCookie("https://accounts.google.com/").orEmpty()
+                val h3 = cookieManager.getCookie("https://google.com/").orEmpty()
+                "$h1; $h2; $h3"
+            } else if (targetUrl.startsWith("http://", true) || targetUrl.startsWith("https://", true)) {
                 cookieManager.getCookie(targetUrl).orEmpty()
             } else {
                 ""
             }
-            if (existingHeader.isBlank() && fileCookies.isNotEmpty()) {
-                AppPaths.log("$email ($site): inject ${fileCookies.size} cookies")
+            val hasGoogleAuth = isGoogle && (
+                existingHeader.contains("__Secure-1PSID=") ||
+                    existingHeader.contains("__Secure-3PSID=") ||
+                    existingHeader.contains("SID=") ||
+                    existingHeader.contains("SAPISID=")
+                )
+            val fileHasGoogleAuth = isGoogle && fileCookies.any {
+                it.name == "__Secure-1PSID" || it.name == "__Secure-3PSID" ||
+                    it.name == "SID" || it.name == "SAPISID"
+            }
+            val shouldInject = when {
+                fileCookies.isEmpty() -> false
+                isGoogle && fileHasGoogleAuth && !hasGoogleAuth -> true
+                existingHeader.isBlank() -> true
+                else -> false
+            }
+            if (shouldInject) {
+                AppPaths.log("$email ($site): inject ${fileCookies.size} cookies (hasAuth=$hasGoogleAuth)")
                 injectCookies(fileCookies) { loadInitial() }
             } else {
-                AppPaths.log("$email ($site): reuse persisted cookies (existing=${existingHeader.isNotBlank()})")
+                AppPaths.log("$email ($site): reuse persisted cookies (existing=${existingHeader.isNotBlank()}, hasAuth=$hasGoogleAuth)")
                 loadInitial()
             }
             return
@@ -891,8 +917,13 @@ class IsolatedSession(
         var count = 0
         for (c in cookies) {
             runCatching {
-                val isHostPrefix = c.name.startsWith("__Host-")
-                val host = c.domain.trim().trimStart('.').ifBlank { "muse.ai" }
+                val name = c.name.trim()
+                if (name.isEmpty()) return@runCatching
+                val rawDomain = c.domain.trim()
+                val isDomainCookie = rawDomain.startsWith(".")
+                val isHostPrefix = name.startsWith("__Host-")
+                val isSecurePrefix = name.startsWith("__Secure-")
+                val host = rawDomain.trimStart('.').ifBlank { "muse.ai" }
                 val path = if (isHostPrefix) "/" else c.path.ifBlank { "/" }
                 val sameSite = when (c.sameSite?.trim()?.lowercase(Locale.US)) {
                     "strict" -> "Strict"
@@ -900,13 +931,15 @@ class IsolatedSession(
                     "lax" -> "Lax"
                     else -> null
                 }
-                val secure = isHostPrefix || c.secure || sameSite == "None"
+                val secure = isHostPrefix || isSecurePrefix || c.secure || sameSite == "None"
 
                 val sb = StringBuilder()
-                sb.append("${c.name}=${c.value}; Path=$path")
-                if (!isHostPrefix) {
-                    val domAttr = if (c.domain.startsWith(".")) c.domain else host
-                    sb.append("; Domain=$domAttr")
+                sb.append("$name=${c.value}; Path=$path")
+                // RFC 6265: 仅对带前导点的 domain cookie 设置 Domain=；
+                // 对无前导点的 host-only cookie（如 Google 的 LSID/OSID/ACCOUNT_CHOOSER/__Host-*）省略 Domain=，
+                // 避免 Chromium 将其转为域 cookie 触发 accounts.google.com/CookieMismatch。
+                if (!isHostPrefix && isDomainCookie) {
+                    sb.append("; Domain=$rawDomain")
                 }
                 if (secure) sb.append("; Secure")
                 if (c.httpOnly) sb.append("; HttpOnly")
@@ -1119,6 +1152,20 @@ class IsolatedSession(
             ): Boolean {
                 return handleCreateWindow(nestedMsg)
             }
+
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?
+            ): Boolean {
+                val cb = filePathCallback ?: return false
+                return onFileChooser(cb, fileChooserParams)
+            }
+
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                val req = request ?: return
+                onPermissionRequest(req)
+            }
         }
 
         popups.add(popup)
@@ -1183,6 +1230,15 @@ class IsolatedSession(
             if (disposed) return
             isLoading = false
             if (!url.isNullOrBlank()) currentUrl = url
+            if (url?.contains("CookieMismatch", ignoreCase = true) == true) {
+                val gNames = cookieManager.getCookie("https://google.com/").orEmpty()
+                    .split(";").mapNotNull { it.substringBefore("=", "").trim().takeIf(String::isNotEmpty) }
+                val aNames = cookieManager.getCookie("https://accounts.google.com/").orEmpty()
+                    .split(";").mapNotNull { it.substringBefore("=", "").trim().takeIf(String::isNotEmpty) }
+                val mNames = cookieManager.getCookie("https://gemini.google.com/").orEmpty()
+                    .split(";").mapNotNull { it.substringBefore("=", "").trim().takeIf(String::isNotEmpty) }
+                AppPaths.log("$email: CookieMismatch! google.com=$gNames accounts=$aNames gemini=$mNames")
+            }
             canGoBack = view?.canGoBack() == true
             canGoForward = view?.canGoForward() == true
             if (!isBlank) {
@@ -1253,6 +1309,20 @@ class IsolatedSession(
         override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
             onStatus(message ?: "")
             return super.onJsAlert(view, url, message, result)
+        }
+
+        override fun onShowFileChooser(
+            webView: WebView?,
+            filePathCallback: ValueCallback<Array<Uri>>?,
+            fileChooserParams: FileChooserParams?
+        ): Boolean {
+            val cb = filePathCallback ?: return false
+            return onFileChooser(cb, fileChooserParams)
+        }
+
+        override fun onPermissionRequest(request: PermissionRequest?) {
+            val req = request ?: return
+            onPermissionRequest(req)
         }
     }
 }

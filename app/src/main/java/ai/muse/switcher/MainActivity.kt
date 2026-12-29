@@ -1,17 +1,25 @@
 package ai.muse.switcher
 
+import android.Manifest
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,6 +80,143 @@ class MainActivity : ComponentActivity() {
     private val loginStatusMap = mutableStateMapOf<String, Boolean>()
     private val popupStack = mutableStateListOf<PopupSession>()
     private var statusMessage by mutableStateOf("就绪")
+    private var pendingFileChooserCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingWebPermissionRequest: PermissionRequest? = null
+
+    private val webFileChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val callback = pendingFileChooserCallback
+        pendingFileChooserCallback = null
+        if (callback == null) return@registerForActivityResult
+
+        val uris = if (result.resultCode == Activity.RESULT_OK) {
+            val parsed = runCatching {
+                WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+            }.getOrNull()
+            if (parsed != null && parsed.isNotEmpty()) {
+                parsed
+            } else {
+                val data = result.data
+                val list = mutableListOf<Uri>()
+                data?.clipData?.let { clip ->
+                    for (i in 0 until clip.itemCount) {
+                        clip.getItemAt(i)?.uri?.let { list.add(it) }
+                    }
+                }
+                if (list.isEmpty()) {
+                    data?.data?.let { list.add(it) }
+                }
+                if (list.isEmpty()) null else list.toTypedArray()
+            }
+        } else {
+            null
+        }
+        callback.onReceiveValue(uris)
+    }
+
+    private val webPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        val req = pendingWebPermissionRequest
+        pendingWebPermissionRequest = null
+        if (req == null) return@registerForActivityResult
+        grantAllowedWebResources(req)
+    }
+
+    private fun handleWebFileChooser(
+        callback: ValueCallback<Array<Uri>>,
+        params: WebChromeClient.FileChooserParams?
+    ): Boolean {
+        // 避免上一次回调未释放导致 WebView 后续点击上传完全无反应
+        pendingFileChooserCallback?.onReceiveValue(null)
+        pendingFileChooserCallback = callback
+
+        val allowMultiple = params?.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+        val rawTypes = params?.acceptTypes
+            ?.flatMap { it.split(",") }
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+        val mimeTypes = rawTypes.filter { it.contains("/") }.distinct()
+
+        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = if (mimeTypes.size == 1) mimeTypes.first() else "*/*"
+            if (mimeTypes.size > 1) {
+                putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes.toTypedArray())
+            }
+            if (allowMultiple) {
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            }
+        }
+
+        val title = params?.title?.toString()?.takeIf { it.isNotBlank() } ?: "选择文件"
+        val chooser = Intent.createChooser(intent, title)
+
+        return runCatching {
+            webFileChooserLauncher.launch(chooser)
+            true
+        }.getOrElse { err ->
+            pendingFileChooserCallback?.onReceiveValue(null)
+            pendingFileChooserCallback = null
+            AppPaths.log("fileChooser launch failed: ${err.message}")
+            Toast.makeText(this, "无法打开文件选择器：${err.message ?: "未找到可用应用"}", Toast.LENGTH_SHORT).show()
+            false
+        }
+    }
+
+    private fun handleWebPermissionRequest(request: PermissionRequest) {
+        val resources = request.resources ?: emptyArray()
+        val neededAndroidPerms = mutableListOf<String>()
+        for (res in resources) {
+            when (res) {
+                PermissionRequest.RESOURCE_AUDIO_CAPTURE -> neededAndroidPerms.add(Manifest.permission.RECORD_AUDIO)
+                PermissionRequest.RESOURCE_VIDEO_CAPTURE -> neededAndroidPerms.add(Manifest.permission.CAMERA)
+            }
+        }
+        val missing = neededAndroidPerms.distinct().filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) {
+            grantAllowedWebResources(request)
+        } else {
+            pendingWebPermissionRequest?.let { runCatching { it.deny() } }
+            pendingWebPermissionRequest = request
+            runCatching {
+                webPermissionLauncher.launch(missing.toTypedArray())
+            }.onFailure { err ->
+                pendingWebPermissionRequest = null
+                runCatching { request.deny() }
+                Toast.makeText(this, "申请权限失败：${err.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun grantAllowedWebResources(request: PermissionRequest) {
+        val granted = mutableListOf<String>()
+        for (res in request.resources ?: emptyArray()) {
+            when (res) {
+                PermissionRequest.RESOURCE_AUDIO_CAPTURE -> {
+                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        granted.add(res)
+                    }
+                }
+                PermissionRequest.RESOURCE_VIDEO_CAPTURE -> {
+                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        granted.add(res)
+                    }
+                }
+                PermissionRequest.RESOURCE_MIDI_SYSEX -> granted.add(res)
+            }
+        }
+        if (granted.isNotEmpty()) {
+            runCatching { request.grant(granted.toTypedArray()) }
+        } else {
+            runCatching { request.deny() }
+            Toast.makeText(this, "请在系统设置中允许上号器访问麦克风/相机权限", Toast.LENGTH_LONG).show()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -97,6 +242,12 @@ class MainActivity : ComponentActivity() {
             },
             onClosePopup = { _, popup ->
                 popupStack.remove(popup)
+            },
+            onFileChooser = { cb, params ->
+                handleWebFileChooser(cb, params)
+            },
+            onPermissionRequest = { req ->
+                runOnUiThread { handleWebPermissionRequest(req) }
             }
         )
         sessionPool.keepAlive = config.keepAlive
@@ -116,6 +267,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        pendingFileChooserCallback?.onReceiveValue(null)
+        pendingFileChooserCallback = null
+        pendingWebPermissionRequest?.let { runCatching { it.deny() } }
+        pendingWebPermissionRequest = null
         if (::sessionPool.isInitialized) {
             sessionPool.disposeAll(persist = true)
         }

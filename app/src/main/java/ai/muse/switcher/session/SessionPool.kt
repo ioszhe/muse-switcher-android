@@ -1,6 +1,10 @@
 package ai.muse.switcher.session
 
 import android.content.Context
+import android.net.Uri
+import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import androidx.webkit.ProfileStore
 import ai.muse.switcher.data.Account
 import ai.muse.switcher.data.AppPaths
@@ -16,7 +20,9 @@ class SessionPool(
     private val onStatus: (String) -> Unit,
     private val onError: (String) -> Unit,
     private val onOpenPopup: (String, PopupSession) -> Unit,
-    private val onClosePopup: (String, PopupSession) -> Unit
+    private val onClosePopup: (String, PopupSession) -> Unit,
+    private val onFileChooser: (ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams?) -> Boolean = { _, _ -> false },
+    private val onPermissionRequest: (PermissionRequest) -> Unit = { it.deny() }
 ) {
     val multiProfileSupported: Boolean = IsolatedSession.isMultiProfileSupported()
 
@@ -64,7 +70,9 @@ class SessionPool(
             onStatus = onStatus,
             onError = onError,
             onOpenPopup = { popup -> onOpenPopup(account.email, popup) },
-            onClosePopup = { popup -> onClosePopup(account.email, popup) }
+            onClosePopup = { popup -> onClosePopup(account.email, popup) },
+            onFileChooser = onFileChooser,
+            onPermissionRequest = onPermissionRequest
         )
         sessions[account.email] = session
         touch(account.email)
@@ -88,7 +96,9 @@ class SessionPool(
             onStatus = onStatus,
             onError = onError,
             onOpenPopup = { popup -> onOpenPopup(key, popup) },
-            onClosePopup = { popup -> onClosePopup(key, popup) }
+            onClosePopup = { popup -> onClosePopup(key, popup) },
+            onFileChooser = onFileChooser,
+            onPermissionRequest = onPermissionRequest
         )
         sessions[key] = session
         touch(key)
