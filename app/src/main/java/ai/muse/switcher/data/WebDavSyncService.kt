@@ -504,6 +504,7 @@ object WebDavSyncService {
                 } else if (rType == "link") {
                     newSecret = r.optString("secretInline", r.optString("secret", ""))
                 }
+                val rHasApps = r.has("googleApps") && !r.isNull("googleApps")
                 val newAcc = Account(
                     email = em,
                     type = rType,
@@ -516,6 +517,7 @@ object WebDavSyncService {
                     site = rSite,
                     homeUrl = rHomeUrl,
                     googleApps = if (rSite == "google") rApps else emptyList(),
+                    hasExplicitApps = rSite == "google" && rHasApps,
                     password = r.optString("password", "").takeIf { it.isNotBlank() },
                     clientId = r.optString("client_id", "").takeIf { it.isNotBlank() },
                     refreshToken = r.optString("refresh_token", "").takeIf { it.isNotBlank() }
@@ -538,12 +540,16 @@ object WebDavSyncService {
                     cur = cur.copy(lastUsed = rLastUsed)
                     changed = true
                 }
+                val rHasApps = r.has("googleApps") && !r.isNull("googleApps")
+                val rCreatedBy = r.optString("createdBy", "").trim()
                 if (remoteMetaNewer) {
                     cur = cur.copy(
                         name = r.optString("name", "").takeIf { it.isNotBlank() },
+                        createdBy = rCreatedBy.takeIf { it.isNotBlank() } ?: cur.createdBy,
                         site = rSite,
                         homeUrl = rHomeUrl,
                         googleApps = if (rSite == "google") rApps else emptyList(),
+                        hasExplicitApps = rSite == "google" && rHasApps,
                         profileId = r.optString("profileId", cur.profileId).ifBlank { cur.profileId },
                         password = r.optString("password", "").takeIf { it.isNotBlank() } ?: cur.password,
                         clientId = r.optString("client_id", "").takeIf { it.isNotBlank() } ?: cur.clientId,
@@ -565,8 +571,8 @@ object WebDavSyncService {
                         changed = true
                     }
                 }
-                if (cur.createdBy.isNullOrBlank() && r.optString("createdBy", "").isNotBlank()) {
-                    cur = cur.copy(createdBy = r.optString("createdBy").trim())
+                if (cur.createdBy.isNullOrBlank() && rCreatedBy.isNotBlank()) {
+                    cur = cur.copy(createdBy = rCreatedBy)
                     changed = true
                 }
 

@@ -271,7 +271,7 @@ object QuotaService {
     suspend fun refreshAll(accounts: List<Account>): Triple<Map<String, QuotaInfo>, Int, Int> = coroutineScope {
         val cached = loadCached()
         val targets = accounts
-            .filter { it.type == "cookie" }
+            .filter { it.type == "cookie" && StoreService.effectiveSite(it) == "muse" }
             .map { it.email to AppPaths.ensureRuntimeCookie(it) }
 
         val semaphore = Semaphore(4)

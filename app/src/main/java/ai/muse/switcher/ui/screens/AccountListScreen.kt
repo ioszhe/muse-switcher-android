@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,6 +32,7 @@ import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Label
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Refresh
@@ -65,7 +69,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.muse.switcher.R
 import ai.muse.switcher.data.Account
+import ai.muse.switcher.data.AccountSite
+import ai.muse.switcher.data.GoogleSubFilter
 import ai.muse.switcher.data.QuotaInfo
+import ai.muse.switcher.data.StoreService
 import ai.muse.switcher.ui.theme.MuseColors
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -73,6 +80,9 @@ import java.util.Locale
 
 data class AccountUiState(
     val account: Account,
+    val site: AccountSite,
+    val googleApps: List<String>,
+    val resolvedHomeUrl: String,
     val quota: QuotaInfo?,
     val isActive: Boolean,
     val loginOk: Boolean?,
@@ -80,15 +90,30 @@ data class AccountUiState(
     val hasDeviceId: Boolean
 )
 
+data class GroupCounts(
+    val all: Int = 0,
+    val muse: Int = 0,
+    val google: Int = 0,
+    val mail: Int = 0,
+    val gemini: Int = 0,
+    val agy: Int = 0,
+    val untagged: Int = 0
+)
+
 @Composable
 fun AccountListScreen(
     items: List<AccountUiState>,
     totalCount: Int,
     activeCount: Int,
+    groupCounts: GroupCounts,
+    selectedGroup: AccountSite?,
+    selectedGoogleSub: GoogleSubFilter,
     searchQuery: String,
     multiProfileSupported: Boolean,
     isRefreshingQuotas: Boolean,
     statusMessage: String,
+    onSelectGroup: (AccountSite?) -> Unit,
+    onSelectGoogleSub: (GoogleSubFilter) -> Unit,
     onSearchChange: (String) -> Unit,
     onOpenAccount: (Account) -> Unit,
     onOpenBlank: () -> Unit,
@@ -99,6 +124,7 @@ fun AccountListScreen(
     onRefreshSingleQuota: (Account) -> Unit,
     onResetAccount: (Account) -> Unit,
     onExportCookie: (Account) -> Unit,
+    onEditMeta: (Account) -> Unit,
     onRenameAccount: (Account) -> Unit,
     onChangeEmail: (Account) -> Unit,
     onDeleteAccount: (Account) -> Unit,
@@ -149,31 +175,14 @@ fun AccountListScreen(
                     )
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                "上号器 2.0",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MuseColors.TextPrimary
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(
-                                        if (multiProfileSupported) MuseColors.AccentBlueSoft
-                                        else MuseColors.StatusAmberSoft
-                                    )
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    if (multiProfileSupported) "多Profile" else "兼容模式",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (multiProfileSupported) MuseColors.AccentBlue else MuseColors.StatusAmber
-                                )
-                            }
-                        }
+                        Text(
+                            "上号器 2.0",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MuseColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Text(
                             "$totalCount 个账号 · $activeCount 个已开 · $statusMessage",
                             fontSize = 11.sp,
@@ -264,6 +273,94 @@ fun AccountListScreen(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            // 一级分组筛选
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                item {
+                    GroupPill(
+                        label = "全部 ${groupCounts.all}",
+                        selected = selectedGroup == null,
+                        activeColor = MuseColors.AccentBlue,
+                        activeBg = MuseColors.AccentBlueSoft,
+                        onClick = { onSelectGroup(null) }
+                    )
+                }
+                item {
+                    GroupPill(
+                        label = "Muse ${groupCounts.muse}",
+                        selected = selectedGroup == AccountSite.MUSE,
+                        activeColor = MuseColors.SiteMuse,
+                        activeBg = MuseColors.SiteMuseSoft,
+                        onClick = { onSelectGroup(AccountSite.MUSE) }
+                    )
+                }
+                item {
+                    GroupPill(
+                        label = "Google ${groupCounts.google}",
+                        selected = selectedGroup == AccountSite.GOOGLE,
+                        activeColor = MuseColors.SiteGoogle,
+                        activeBg = MuseColors.SiteGoogleSoft,
+                        onClick = { onSelectGroup(AccountSite.GOOGLE) }
+                    )
+                }
+                item {
+                    GroupPill(
+                        label = "Mail ${groupCounts.mail}",
+                        selected = selectedGroup == AccountSite.MAIL,
+                        activeColor = MuseColors.SiteMail,
+                        activeBg = MuseColors.SiteMailSoft,
+                        onClick = { onSelectGroup(AccountSite.MAIL) }
+                    )
+                }
+            }
+
+            // 二级 Google 细分筛选
+            if (selectedGroup == AccountSite.GOOGLE) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    item {
+                        GroupPill(
+                            label = "全部",
+                            selected = selectedGoogleSub == GoogleSubFilter.ALL,
+                            activeColor = MuseColors.SiteGoogle,
+                            activeBg = MuseColors.SiteGoogleSoft,
+                            onClick = { onSelectGoogleSub(GoogleSubFilter.ALL) }
+                        )
+                    }
+                    item {
+                        GroupPill(
+                            label = "Gemini ${groupCounts.gemini}",
+                            selected = selectedGoogleSub == GoogleSubFilter.GEMINI,
+                            activeColor = MuseColors.SiteGoogle,
+                            activeBg = MuseColors.SiteGoogleSoft,
+                            onClick = { onSelectGoogleSub(GoogleSubFilter.GEMINI) }
+                        )
+                    }
+                    item {
+                        GroupPill(
+                            label = "AGY ${groupCounts.agy}",
+                            selected = selectedGoogleSub == GoogleSubFilter.ANTIGRAVITY,
+                            activeColor = MuseColors.SiteAgy,
+                            activeBg = MuseColors.SiteAgySoft,
+                            onClick = { onSelectGoogleSub(GoogleSubFilter.ANTIGRAVITY) }
+                        )
+                    }
+                    item {
+                        GroupPill(
+                            label = "未细分 ${groupCounts.untagged}",
+                            selected = selectedGoogleSub == GoogleSubFilter.UNTAGGED,
+                            activeColor = MuseColors.SiteMail,
+                            activeBg = MuseColors.SiteMailSoft,
+                            onClick = { onSelectGoogleSub(GoogleSubFilter.UNTAGGED) }
+                        )
+                    }
+                }
+            }
+
             // 账号列表
             if (items.isEmpty()) {
                 Box(
@@ -303,12 +400,13 @@ fun AccountListScreen(
                     itemsIndexed(items, key = { _, it -> it.account.email }) { index, item ->
                         AccountCard(
                             item = item,
-                            canMoveUp = searchQuery.isBlank() && index > 0,
-                            canMoveDown = searchQuery.isBlank() && index < items.lastIndex,
+                            canMoveUp = searchQuery.isBlank() && selectedGroup == null && index > 0,
+                            canMoveDown = searchQuery.isBlank() && selectedGroup == null && index < items.lastIndex,
                             onClick = { onOpenAccount(item.account) },
                             onRefreshQuota = { onRefreshSingleQuota(item.account) },
                             onReset = { onResetAccount(item.account) },
                             onExport = { onExportCookie(item.account) },
+                            onEditMeta = { onEditMeta(item.account) },
                             onRename = { onRenameAccount(item.account) },
                             onChangeEmail = { onChangeEmail(item.account) },
                             onDelete = { onDeleteAccount(item.account) },
@@ -323,6 +421,44 @@ fun AccountListScreen(
 }
 
 @Composable
+private fun GroupPill(
+    label: String,
+    selected: Boolean,
+    activeColor: Color,
+    activeBg: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) activeBg else MuseColors.CardBg,
+        border = BorderStroke(1.dp, if (selected) activeColor.copy(alpha = 0.4f) else MuseColors.SubtleBorder),
+        modifier = Modifier.clickable(onClick = onClick)
+    ) {
+        Text(
+            label,
+            fontSize = 11.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) activeColor else MuseColors.TextMuted,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun MiniBadge(text: String, color: Color, bg: Color) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(5.dp))
+            .background(bg)
+            .padding(horizontal = 5.dp, vertical = 1.dp)
+    ) {
+        Text(text, fontSize = 9.sp, fontWeight = FontWeight.Medium, color = color, maxLines = 1)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun AccountCard(
     item: AccountUiState,
     canMoveUp: Boolean,
@@ -331,6 +467,7 @@ private fun AccountCard(
     onRefreshQuota: () -> Unit,
     onReset: () -> Unit,
     onExport: () -> Unit,
+    onEditMeta: () -> Unit,
     onRename: () -> Unit,
     onChangeEmail: () -> Unit,
     onDelete: () -> Unit,
@@ -340,6 +477,9 @@ private fun AccountCard(
     var menuExpanded by remember { mutableStateOf(false) }
     val account = item.account
     val quota = item.quota
+    val isMuse = item.site == AccountSite.MUSE
+    val isGoogle = item.site == AccountSite.GOOGLE
+    val showQuotaBar = quota != null && quota.ok && quota.percent != null && (isMuse || isGoogle)
 
     val dotColor = when {
         item.loginOk == true -> MuseColors.StatusGreen
@@ -391,16 +531,9 @@ private fun AccountCard(
                                 Text("已开", fontSize = 9.sp, color = MuseColors.AccentBlue)
                             }
                         }
-                        if (item.hasDeviceId) {
+                        if (item.hasDeviceId && isMuse) {
                             Spacer(Modifier.width(4.dp))
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(MuseColors.StatusGreenSoft)
-                                    .padding(horizontal = 5.dp, vertical = 1.dp)
-                            ) {
-                                Text("ID", fontSize = 9.sp, color = MuseColors.StatusGreen)
-                            }
+                            MiniBadge("ID", MuseColors.StatusGreen, MuseColors.StatusGreenSoft)
                         }
                     }
 
@@ -417,46 +550,100 @@ private fun AccountCard(
                     Spacer(Modifier.height(4.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        val quotaText = when {
-                            quota == null -> "未查额度"
-                            quota.ok -> quota.listDisplayText()
-                            else -> quota.error ?: "失败"
-                        }
-                        val quotaColor = when {
-                            quota == null -> MuseColors.TextMuted
-                            !quota.ok -> MuseColors.StatusRed
-                            quota.percent != null && quota.percent <= 15 -> MuseColors.StatusRed
-                            quota.percent != null && quota.percent <= 40 -> MuseColors.StatusAmber
-                            else -> MuseColors.StatusGreen
-                        }
-                        Text(
-                            quotaText,
-                            fontSize = 11.sp,
-                            color = quotaColor,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-
-                        if (!item.deviceExpiryText.isNullOrBlank()) {
-                            Text(
-                                "凭证至 ${item.deviceExpiryText}",
-                                fontSize = 10.sp,
-                                color = MuseColors.TextMuted,
-                                maxLines = 1
-                            )
+                        when (item.site) {
+                            AccountSite.MUSE -> MiniBadge("Muse", MuseColors.SiteMuse, MuseColors.SiteMuseSoft)
+                            AccountSite.GOOGLE -> {
+                                if (item.googleApps.isEmpty()) {
+                                    MiniBadge("Google", MuseColors.SiteGoogle, MuseColors.SiteGoogleSoft)
+                                } else {
+                                    if ("gemini" in item.googleApps) {
+                                        MiniBadge("Gemini", MuseColors.SiteGoogle, MuseColors.SiteGoogleSoft)
+                                    }
+                                    if ("antigravity" in item.googleApps) {
+                                        MiniBadge("AGY", MuseColors.SiteAgy, MuseColors.SiteAgySoft)
+                                    }
+                                }
+                            }
+                            AccountSite.MAIL -> {
+                                MiniBadge(
+                                    StoreService.mailBadgeLabel(item.resolvedHomeUrl),
+                                    MuseColors.SiteMail,
+                                    MuseColors.SiteMailSoft
+                                )
+                            }
                         }
 
                         if (!account.createdBy.isNullOrBlank()) {
+                            Spacer(Modifier.weight(1f))
                             Text(
-                                "· ${account.createdBy}",
+                                account.createdBy,
                                 fontSize = 10.sp,
                                 color = MuseColors.TextMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+                    }
+
+                    val showMuseQuota = isMuse
+                    val showGoogleQuota = isGoogle && quota != null && quota.ok
+                    val showExpiry = isMuse && !item.deviceExpiryText.isNullOrBlank()
+                    if (showMuseQuota || showGoogleQuota || showExpiry) {
+                        Spacer(Modifier.height(3.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (showMuseQuota) {
+                                val quotaText = when {
+                                    quota == null -> "未查额度"
+                                    quota.ok -> quota.listDisplayText()
+                                    else -> quota.error ?: "失败"
+                                }
+                                val quotaColor = when {
+                                    quota == null -> MuseColors.TextMuted
+                                    !quota.ok -> MuseColors.StatusRed
+                                    quota.percent != null && quota.percent <= 15 -> MuseColors.StatusRed
+                                    quota.percent != null && quota.percent <= 40 -> MuseColors.StatusAmber
+                                    else -> MuseColors.StatusGreen
+                                }
+                                Text(
+                                    quotaText,
+                                    fontSize = 11.sp,
+                                    color = quotaColor,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else if (showGoogleQuota) {
+                                val q = quota!!
+                                val quotaColor = when {
+                                    q.percent != null && q.percent <= 15 -> MuseColors.StatusRed
+                                    q.percent != null && q.percent <= 40 -> MuseColors.StatusAmber
+                                    else -> MuseColors.StatusGreen
+                                }
+                                Text(
+                                    q.listDisplayText(),
+                                    fontSize = 11.sp,
+                                    color = quotaColor,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            if (showExpiry) {
+                                Text(
+                                    "凭证至 ${item.deviceExpiryText}",
+                                    fontSize = 10.sp,
+                                    color = MuseColors.TextMuted,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
@@ -479,14 +666,21 @@ private fun AccountCard(
                             onClick = { menuExpanded = false; onClick() }
                         )
                         DropdownMenuItem(
+                            text = { Text("分组与来源") },
+                            leadingIcon = { Icon(Icons.Rounded.Label, null) },
+                            onClick = { menuExpanded = false; onEditMeta() }
+                        )
+                        if (isMuse) {
+                            DropdownMenuItem(
+                                text = { Text("刷额度") },
+                                leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
+                                onClick = { menuExpanded = false; onRefreshQuota() }
+                            )
+                        }
+                        DropdownMenuItem(
                             text = { Text("清空重登") },
                             leadingIcon = { Icon(Icons.Rounded.RestartAlt, null) },
                             onClick = { menuExpanded = false; onReset() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("刷额度") },
-                            leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
-                            onClick = { menuExpanded = false; onRefreshQuota() }
                         )
                         DropdownMenuItem(
                             text = { Text("导出 Cookie") },
@@ -526,7 +720,7 @@ private fun AccountCard(
                 }
             }
 
-            if (quota != null && quota.ok && quota.percent != null) {
+            if (showQuotaBar && quota?.percent != null) {
                 Spacer(Modifier.height(6.dp))
                 val barColor = when {
                     quota.percent <= 15 -> MuseColors.StatusRed

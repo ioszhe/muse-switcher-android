@@ -23,8 +23,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.webkit.WebViewCompat
 import ai.muse.switcher.data.Account
+import ai.muse.switcher.data.AccountSite
 import ai.muse.switcher.data.AppConfig
 import ai.muse.switcher.data.AppPaths
+import ai.muse.switcher.data.GoogleSubFilter
 import ai.muse.switcher.data.QuotaInfo
 import ai.muse.switcher.data.QuotaService
 import ai.muse.switcher.data.StoreService
@@ -34,6 +36,7 @@ import ai.muse.switcher.data.WebDavSyncService
 import ai.muse.switcher.session.IsolatedSession
 import ai.muse.switcher.session.PopupSession
 import ai.muse.switcher.session.SessionPool
+import ai.muse.switcher.ui.components.AccountMetaDialog
 import ai.muse.switcher.ui.components.ChangeEmailDialog
 import ai.muse.switcher.ui.components.ConfirmActionDialog
 import ai.muse.switcher.ui.components.ImportDialog
@@ -45,6 +48,7 @@ import ai.muse.switcher.ui.components.WebDavSyncDialog
 import ai.muse.switcher.ui.screens.AccountListScreen
 import ai.muse.switcher.ui.screens.AccountUiState
 import ai.muse.switcher.ui.screens.BrowserScreen
+import ai.muse.switcher.ui.screens.GroupCounts
 import ai.muse.switcher.ui.screens.PopupDialog
 import ai.muse.switcher.ui.screens.formatExpiryShort
 import ai.muse.switcher.ui.theme.MuseSwitcherTheme
@@ -143,6 +147,8 @@ class MainActivity : ComponentActivity() {
         var keepAlive by remember { mutableIntStateOf(initialConfig.keepAlive) }
         var appConfig by remember { mutableStateOf(initialConfig) }
         var searchQuery by remember { mutableStateOf("") }
+        var selectedGroup by remember { mutableStateOf<AccountSite?>(null) }
+        var selectedGoogleSub by remember { mutableStateOf(GoogleSubFilter.ALL) }
         var activeSessionKey by remember { mutableStateOf<String?>(null) }
         var isRefreshingQuotas by remember { mutableStateOf(false) }
 
@@ -155,6 +161,7 @@ class MainActivity : ComponentActivity() {
         var showSettingsDialog by remember { mutableStateOf(false) }
         var showLogsDialog by remember { mutableStateOf(false) }
         var logText by remember { mutableStateOf("") }
+        var metaTarget by remember { mutableStateOf<Account?>(null) }
         var renameTarget by remember { mutableStateOf<Account?>(null) }
         var changeEmailTarget by remember { mutableStateOf<Account?>(null) }
         var promoteTargetSession by remember { mutableStateOf<IsolatedSession?>(null) }
@@ -294,6 +301,10 @@ class MainActivity : ComponentActivity() {
         }
 
         fun refreshSingleQuota(account: Account) {
+            if (StoreService.effectiveSite(account) != "muse") {
+                Toast.makeText(this@MainActivity, "当前仅 Muse 分组支持在 Android 自动刷额度", Toast.LENGTH_SHORT).show()
+                return
+            }
             scope.launch {
                 sessionPool.persistAll()
                 statusMessage = "正在查询 ${account.displayName} 额度…"
@@ -343,8 +354,20 @@ class MainActivity : ComponentActivity() {
 
         if (currentSession != null) {
             val currentAccount = accounts.firstOrNull { it.email == currentSession.email }
+            val currentSite = currentAccount?.let { AccountSite.parse(StoreService.effectiveSite(it)) }
+            val quickOpenItems = if (currentSite == AccountSite.GOOGLE) {
+                listOf(
+                    "Gemini" to "https://gemini.google.com/app",
+                    "AGY" to "https://antigravity.google.com/",
+                    "Gmail" to "https://mail.google.com/"
+                )
+            } else {
+                emptyList()
+            }
             BrowserScreen(
                 session = currentSession,
+                showQuotaAction = currentSite == AccountSite.MUSE,
+                quickOpenItems = quickOpenItems,
                 onBackToList = {
                     currentSession.autoPersist()
                     activeSessionKey = null
@@ -384,37 +407,82 @@ class MainActivity : ComponentActivity() {
                 }
             )
         } else {
-            // 引用 tick 保证状态点与已开数实时更新
-            val filteredItems = remember(accounts.toList(), quotas.toMap(), searchQuery, tick) {
-                val q = searchQuery.trim().lowercase()
-                accounts
-                    .filter {
-                        q.isEmpty() ||
-                            it.email.lowercase().contains(q) ||
-                            it.displayName.lowercase().contains(q)
+            // 引用 tick 保证状态点、分组统计与已开数实时更新
+            val allStates = remember(accounts.toList(), quotas.toMap(), tick) {
+                accounts.map { acc ->
+                    val domains = StoreService.readCookieDomains(acc)
+                    val siteStr = StoreService.effectiveSite(acc, cachedDomains = domains)
+                    val siteEnum = AccountSite.parse(siteStr)
+                    val apps = if (siteEnum == AccountSite.GOOGLE) {
+                        StoreService.inferGoogleApps(acc, cachedDomains = domains)
+                    } else {
+                        emptyList()
                     }
-                    .map { acc ->
+                    val home = StoreService.resolveHomeUrl(acc, site = siteStr, cachedDomains = domains)
+                    val exp = if (siteEnum == AccountSite.MUSE) {
                         val rtFile = AppPaths.ensureRuntimeCookie(acc)
-                        val exp = StoreService.deviceExpiry(rtFile)?.first?.let { formatExpiryShort(it) }
-                        AccountUiState(
-                            account = acc,
-                            quota = quotas[acc.email],
-                            isActive = sessionPool.hasSession(acc.email),
-                            loginOk = loginStatusMap[acc.email],
-                            deviceExpiryText = exp,
-                            hasDeviceId = !StoreService.getSavedDeviceId(acc.email).isNullOrBlank()
-                        )
+                        StoreService.deviceExpiry(rtFile)?.first?.let { formatExpiryShort(it) }
+                    } else null
+                    AccountUiState(
+                        account = acc,
+                        site = siteEnum,
+                        googleApps = apps,
+                        resolvedHomeUrl = home,
+                        quota = quotas[acc.email],
+                        isActive = sessionPool.hasSession(acc.email),
+                        loginOk = loginStatusMap[acc.email],
+                        deviceExpiryText = exp,
+                        hasDeviceId = siteEnum == AccountSite.MUSE && !StoreService.getSavedDeviceId(acc.email).isNullOrBlank()
+                    )
+                }
+            }
+
+            val groupCounts = remember(allStates) {
+                val googleList = allStates.filter { it.site == AccountSite.GOOGLE }
+                GroupCounts(
+                    all = allStates.size,
+                    muse = allStates.count { it.site == AccountSite.MUSE },
+                    google = googleList.size,
+                    mail = allStates.count { it.site == AccountSite.MAIL },
+                    gemini = googleList.count { "gemini" in it.googleApps },
+                    agy = googleList.count { "antigravity" in it.googleApps },
+                    untagged = googleList.count { it.googleApps.isEmpty() }
+                )
+            }
+
+            val filteredItems = remember(allStates, searchQuery, selectedGroup, selectedGoogleSub) {
+                val q = searchQuery.trim().lowercase()
+                allStates.filter { st ->
+                    val matchSearch = q.isEmpty() ||
+                        st.account.email.lowercase().contains(q) ||
+                        st.account.displayName.lowercase().contains(q)
+                    val matchGroup = selectedGroup == null || st.site == selectedGroup
+                    val matchSub = selectedGroup != AccountSite.GOOGLE || when (selectedGoogleSub) {
+                        GoogleSubFilter.ALL -> true
+                        GoogleSubFilter.GEMINI -> "gemini" in st.googleApps
+                        GoogleSubFilter.ANTIGRAVITY -> "antigravity" in st.googleApps
+                        GoogleSubFilter.UNTAGGED -> st.googleApps.isEmpty()
                     }
+                    matchSearch && matchGroup && matchSub
+                }
             }
 
             AccountListScreen(
                 items = filteredItems,
                 totalCount = accounts.size,
                 activeCount = sessionPool.activeCount,
+                groupCounts = groupCounts,
+                selectedGroup = selectedGroup,
+                selectedGoogleSub = selectedGoogleSub,
                 searchQuery = searchQuery,
                 multiProfileSupported = sessionPool.multiProfileSupported,
                 isRefreshingQuotas = isRefreshingQuotas,
                 statusMessage = statusMessage,
+                onSelectGroup = { next ->
+                    selectedGroup = next
+                    if (next != AccountSite.GOOGLE) selectedGoogleSub = GoogleSubFilter.ALL
+                },
+                onSelectGoogleSub = { selectedGoogleSub = it },
                 onSearchChange = { searchQuery = it },
                 onOpenAccount = { acc ->
                     val s = sessionPool.openAccount(acc)
@@ -444,6 +512,7 @@ class MainActivity : ComponentActivity() {
                     exportTarget = acc
                     exportFileLauncher.launch("${acc.email}.txt")
                 },
+                onEditMeta = { metaTarget = it },
                 onRenameAccount = { renameTarget = it },
                 onChangeEmail = { changeEmailTarget = it },
                 onDeleteAccount = { deleteTarget = it },
@@ -487,6 +556,42 @@ class MainActivity : ComponentActivity() {
             )
         }
 
+        metaTarget?.let { acc ->
+            val domains = StoreService.readCookieDomains(acc)
+            val initSite = AccountSite.parse(StoreService.effectiveSite(acc, cachedDomains = domains))
+            val initApps = if (initSite == AccountSite.GOOGLE) StoreService.inferGoogleApps(acc, cachedDomains = domains) else emptyList()
+            AccountMetaDialog(
+                email = acc.email,
+                initialSite = initSite,
+                initialGoogleApps = initApps,
+                initialHomeUrl = acc.homeUrl,
+                initialCreatedBy = acc.createdBy.orEmpty(),
+                onDismiss = { metaTarget = null },
+                onConfirm = { newSite, newApps, newHomeUrl, newCreatedBy ->
+                    val idx = accounts.indexOfFirst { it.email == acc.email }
+                    if (idx >= 0) {
+                        val normalizedHome = if (newHomeUrl.isNotBlank() && !newHomeUrl.contains("://")) {
+                            "https://$newHomeUrl"
+                        } else {
+                            newHomeUrl
+                        }
+                        accounts[idx] = acc.copy(
+                            site = newSite.raw,
+                            googleApps = if (newSite == AccountSite.GOOGLE) newApps else emptyList(),
+                            hasExplicitApps = newSite == AccountSite.GOOGLE,
+                            homeUrl = normalizedHome,
+                            createdBy = newCreatedBy.takeIf { it.isNotBlank() },
+                            updatedAt = System.currentTimeMillis() / 1000L
+                        )
+                        saveAccounts()
+                        poolTick++
+                        statusMessage = "已更新「${acc.displayName}」分组与来源"
+                    }
+                    metaTarget = null
+                }
+            )
+        }
+
         renameTarget?.let { acc ->
             RenameDialog(
                 email = acc.email,
@@ -520,7 +625,7 @@ class MainActivity : ComponentActivity() {
                     val resumeUrl = live?.currentUrl?.trim()?.takeIf {
                         it.startsWith("http://", ignoreCase = true) ||
                             it.startsWith("https://", ignoreCase = true)
-                    } ?: IsolatedSession.MUSE_URL
+                    } ?: StoreService.resolveHomeUrl(acc)
                     val finishRename: (List<ai.muse.switcher.data.CookieItem>?, String?) -> Unit = { liveCookies, lsJson ->
                         val oldImp = AppPaths.importedCookieFile(oldEmail)
                         val newImp = AppPaths.importedCookieFile(newEmail)
@@ -678,8 +783,10 @@ class MainActivity : ComponentActivity() {
         }
 
         if (showWebDavDialog) {
+            val missingCount = accounts.count { it.type != "blank" && it.createdBy.isNullOrBlank() }
             WebDavSyncDialog(
                 initialConfig = webDavConfig,
+                missingCreatedByCount = missingCount,
                 isWorking = webDavWorking,
                 statusText = webDavStatus,
                 isError = webDavIsError,
@@ -688,6 +795,24 @@ class MainActivity : ComponentActivity() {
                     WebDavConfig.save(this@MainActivity, next)
                     webDavIsError = false
                     webDavStatus = "配置已保存在本机"
+                },
+                onBackfillCreatedBy = { devName ->
+                    val nowSec = System.currentTimeMillis() / 1000L
+                    var updatedCount = 0
+                    for (i in accounts.indices) {
+                        val a = accounts[i]
+                        if (a.type != "blank" && a.createdBy.isNullOrBlank()) {
+                            accounts[i] = a.copy(createdBy = devName, updatedAt = nowSec)
+                            updatedCount++
+                        }
+                    }
+                    if (updatedCount > 0) {
+                        saveAccounts()
+                        poolTick++
+                        webDavIsError = false
+                        webDavStatus = "已将 $updatedCount 个无来源老账号标记为「$devName」"
+                        statusMessage = webDavStatus
+                    }
                 },
                 onTest = { cfg ->
                     webDavWorking = true

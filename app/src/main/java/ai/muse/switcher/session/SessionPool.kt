@@ -36,14 +36,20 @@ class SessionPool(
 
     fun getSession(key: String): IsolatedSession? = sessions[key]
 
-    fun openAccount(account: Account, initialUrl: String = IsolatedSession.MUSE_URL): IsolatedSession {
+    fun openAccount(account: Account, initialUrl: String? = null): IsolatedSession {
         val existing = sessions[account.email]
         if (existing != null) {
             touch(account.email)
+            if (!initialUrl.isNullOrBlank() && initialUrl != existing.currentUrl) {
+                existing.navigate(initialUrl)
+            }
             return existing
         }
 
         evictIfNeeded(reserveSlot = true)
+        val site = StoreService.effectiveSite(account)
+        val targetUrl = initialUrl?.takeIf { it.isNotBlank() }
+            ?: StoreService.resolveHomeUrl(account, site)
         val rtFile = AppPaths.ensureRuntimeCookie(account)
         val session = IsolatedSession(
             context = context,
@@ -51,7 +57,8 @@ class SessionPool(
             accountLabel = account.displayName,
             cookieFile = rtFile,
             isBlank = false,
-            initialUrl = initialUrl,
+            site = site,
+            initialUrl = targetUrl,
             multiProfileSupported = multiProfileSupported,
             onLoginChecked = { ok -> onLoginChecked(account.email, ok) },
             onStatus = onStatus,

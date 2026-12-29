@@ -45,10 +45,12 @@ import java.util.Locale
 @Composable
 fun WebDavSyncDialog(
     initialConfig: WebDavConfig,
+    missingCreatedByCount: Int = 0,
     isWorking: Boolean,
     statusText: String,
     isError: Boolean,
     onSaveConfig: (WebDavConfig) -> Unit,
+    onBackfillCreatedBy: (String) -> Unit = {},
     onTest: (WebDavConfig) -> Unit,
     onPull: (WebDavConfig) -> Unit,
     onPush: (WebDavConfig, Boolean) -> Unit,
@@ -170,6 +172,22 @@ fun WebDavSyncDialog(
                         enabled = !isWorking
                     )
                     Text("显示密码", fontSize = 12.sp, color = MuseColors.TextMuted)
+                }
+
+                if (missingCreatedByCount > 0) {
+                    OutlinedButton(
+                        onClick = {
+                            onSaveConfig(currentCfg)
+                            onBackfillCreatedBy(currentCfg.effectiveDeviceName)
+                        },
+                        enabled = !isWorking,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "将 $missingCreatedByCount 个无来源老账号标记为「${currentCfg.effectiveDeviceName}」",
+                            fontSize = 11.sp
+                        )
+                    }
                 }
 
                 if (statusText.isNotBlank()) {

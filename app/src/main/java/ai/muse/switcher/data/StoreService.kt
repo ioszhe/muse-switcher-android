@@ -20,6 +20,170 @@ object StoreService {
         "ig_did"
     )
 
+    private val GOOGLE_DOMAIN_HINTS = setOf(
+        "google.com", "gemini.google.com", "antigravity.google.com", "antigravity.google"
+    )
+
+    private val NON_GOOGLE_MAIL_HINTS = setOf(
+        "live.com", "outlook.com", "outlook.live.com", "outlook.office.com",
+        "icloud.com", "163.com", "126.com", "qq.com", "proton.me", "protonmail.com", "yahoo.com"
+    )
+
+    private val MAIL_HOME_RULES = listOf(
+        "mail.google.com" to "https://mail.google.com/",
+        "outlook.live.com" to "https://outlook.live.com/mail/",
+        "outlook.office.com" to "https://outlook.office.com/mail/",
+        "outlook.com" to "https://outlook.live.com/mail/",
+        "live.com" to "https://outlook.live.com/mail/",
+        "mail.163.com" to "https://mail.163.com/",
+        "163.com" to "https://mail.163.com/",
+        "mail.126.com" to "https://mail.126.com/",
+        "126.com" to "https://mail.126.com/",
+        "mail.qq.com" to "https://mail.qq.com/",
+        "qq.com" to "https://mail.qq.com/",
+        "icloud.com" to "https://www.icloud.com/mail/",
+        "mail.proton.me" to "https://mail.proton.me/",
+        "proton.me" to "https://mail.proton.me/",
+        "protonmail.com" to "https://mail.proton.me/",
+        "mail.yahoo.com" to "https://mail.yahoo.com/",
+        "yahoo.com" to "https://mail.yahoo.com/",
+        "google.com" to "https://mail.google.com/"
+    )
+
+    fun normalizeSite(raw: String?): String = when (raw.orEmpty().trim().lowercase(Locale.US)) {
+        "muse", "muse.ai" -> "muse"
+        "google", "gemini", "gemini.google.com", "antigravity", "agy", "antigravity.google", "antigravity.google.com" -> "google"
+        "mail", "email", "generic", "other" -> "mail"
+        else -> ""
+    }
+
+    fun normalizeGoogleApps(raw: List<String>): List<String> {
+        val out = mutableListOf<String>()
+        for (item in raw) {
+            val k = when (item.trim().lowercase(Locale.US)) {
+                "gemini", "gemini.google.com" -> "gemini"
+                "antigravity", "agy", "antigravity.google", "antigravity.google.com" -> "antigravity"
+                else -> continue
+            }
+            if (!out.contains(k)) out.add(k)
+        }
+        return out
+    }
+
+    fun readCookieDomains(account: Account): List<String> {
+        if (account.type != "cookie") return emptyList()
+        val file = AppPaths.runtimeCookieFile(account.email).takeIf { it.exists() && it.length() > 2L }
+            ?: AppPaths.resolveSourceCookieFile(account)
+            ?: return emptyList()
+        return loadCookies(file, filterExpired = false)
+            .map { it.domain.trim().trimStart('.').lowercase(Locale.US) }
+            .filter { it.isNotEmpty() }
+            .distinct()
+    }
+
+    fun effectiveSite(account: Account, cachedDomains: List<String>? = null): String {
+        if (account.type == "blank") return "blank"
+        val explicit = normalizeSite(account.site)
+        if (explicit.isNotEmpty()) return explicit
+        if (account.type == "link" || account.type == "oauth") return "mail"
+        if (account.type == "cookie") {
+            val domains = cachedDomains ?: readCookieDomains(account)
+            if (domains.isNotEmpty()) {
+                if (domains.any { it == "muse.ai" || it.endsWith(".muse.ai") }) return "muse"
+                if (domains.any { d -> GOOGLE_DOMAIN_HINTS.any { h -> d == h || d.endsWith(".$h") } }) return "google"
+                if (domains.any { d -> NON_GOOGLE_MAIL_HINTS.any { h -> d == h || d.endsWith(".$h") } }) return "mail"
+                return "mail"
+            }
+        }
+        return "muse"
+    }
+
+    fun inferGoogleApps(account: Account, cachedDomains: List<String>? = null): List<String> {
+        if (account.hasExplicitApps || account.googleApps.isNotEmpty()) {
+            return normalizeGoogleApps(account.googleApps)
+        }
+        val found = mutableListOf<String>()
+        fun add(k: String) { if (!found.contains(k)) found.add(k) }
+        val rawSite = account.site.trim().lowercase(Locale.US)
+        if (rawSite == "gemini" || rawSite == "gemini.google.com") add("gemini")
+        if (rawSite in setOf("antigravity", "agy", "antigravity.google", "antigravity.google.com")) add("antigravity")
+        val homeLow = account.homeUrl.trim().lowercase(Locale.US)
+        if (homeLow.contains("gemini.google.com")) add("gemini")
+        if (homeLow.contains("antigravity.google")) add("antigravity")
+        val domains = cachedDomains ?: readCookieDomains(account)
+        if (domains.any { it == "gemini.google.com" || it.endsWith(".gemini.google.com") }) add("gemini")
+        if (domains.any { it == "antigravity.google.com" || it == "antigravity.google" || it.endsWith(".antigravity.google") }) add("antigravity")
+        return found
+    }
+
+    fun resolveHomeUrl(account: Account, site: String = effectiveSite(account), cachedDomains: List<String>? = null): String {
+        val custom = account.homeUrl.trim()
+        if (custom.isNotEmpty()) return if (custom.contains("://")) custom else "https://$custom"
+        val rawSite = account.site.trim().lowercase(Locale.US)
+        if (rawSite in setOf("antigravity", "agy", "antigravity.google", "antigravity.google.com")) return "https://antigravity.google.com/"
+        if (rawSite in setOf("gemini", "gemini.google.com")) return "https://gemini.google.com/app"
+        if (site == "blank") return ""
+        if (site == "muse") return "https://muse.ai/"
+        if (site == "google") {
+            val domains = cachedDomains ?: readCookieDomains(account)
+            if (domains.any { it == "antigravity.google.com" || it == "antigravity.google" || it.endsWith(".antigravity.google") }) {
+                return "https://antigravity.google.com/"
+            }
+            if (domains.any { it == "gemini.google.com" || it.endsWith(".gemini.google.com") }) {
+                return "https://gemini.google.com/app"
+            }
+            return "https://gemini.google.com/app"
+        }
+        if (account.type == "link") return account.secret.trim()
+        val domains = cachedDomains ?: readCookieDomains(account)
+        for ((matchDom, targetUrl) in MAIL_HOME_RULES) {
+            if (domains.any { it == matchDom || it.endsWith(".$matchDom") }) return targetUrl
+        }
+        return ""
+    }
+
+    fun mailBadgeLabel(resolvedHomeUrl: String): String {
+        val low = resolvedHomeUrl.lowercase(Locale.US)
+        return when {
+            low.contains("163.com") -> "163"
+            low.contains("126.com") -> "126"
+            low.contains("outlook.") || low.contains("live.com") -> "Outlook"
+            low.contains("mail.google.com") -> "Gmail"
+            low.contains("qq.com") -> "QQ"
+            low.contains("icloud.com") -> "iCloud"
+            else -> "Mail"
+        }
+    }
+
+    fun resetRuntimeCookiePreservingDeviceIds(account: Account): Int {
+        val isMuse = effectiveSite(account) == "muse"
+        val rtFile = AppPaths.runtimeCookieFile(account.email)
+        val savedDeviceCookies = if (isMuse) {
+            loadCookies(rtFile).filter { RESET_PRESERVED_DEVICE_COOKIES.contains(it.name) }
+        } else {
+            emptyList()
+        }
+
+        runCatching { if (rtFile.exists()) rtFile.delete() }
+
+        val srcFile = AppPaths.resolveSourceCookieFile(account)
+        val merged = if (srcFile != null) loadCookies(srcFile).toMutableList() else mutableListOf()
+        val keys = merged.map { normalizedDomainKey(it.domain, it.name) }.toMutableSet()
+
+        for (dc in savedDeviceCookies) {
+            val k = normalizedDomainKey(dc.domain, dc.name)
+            if (keys.add(k)) {
+                merged.add(dc)
+            }
+        }
+
+        if (merged.isNotEmpty()) {
+            saveCookies(rtFile, merged)
+        }
+        AppPaths.log("${account.email}: reset runtime cookie (muse=$isMuse, total=${merged.size})")
+        return merged.size
+    }
+
     fun loadAccounts(): List<Account> {
         val file = AppPaths.accountsFile
         if (!file.exists()) return emptyList()
@@ -30,6 +194,7 @@ object StoreService {
                     val o = arr.optJSONObject(i) ?: continue
                     val email = o.optString("email").trim()
                     if (email.isEmpty()) continue
+                    val hasExplicitApps = o.has("apps") && !o.isNull("apps")
                     val appsArr = o.optJSONArray("apps")
                     val googleApps = buildList {
                         if (appsArr != null) {
@@ -52,6 +217,7 @@ object StoreService {
                             site = o.optString("site", ""),
                             homeUrl = o.optString("homeUrl", ""),
                             googleApps = googleApps,
+                            hasExplicitApps = hasExplicitApps,
                             password = o.optString("password", "").takeIf { it.isNotBlank() },
                             clientId = o.optString("client_id", "").takeIf { it.isNotBlank() },
                             refreshToken = o.optString("refresh_token", "").takeIf { it.isNotBlank() }
@@ -76,7 +242,7 @@ object StoreService {
                 if (!a.createdBy.isNullOrBlank()) put("createdBy", a.createdBy)
                 if (a.site.isNotBlank()) put("site", a.site)
                 if (a.homeUrl.isNotBlank()) put("homeUrl", a.homeUrl)
-                if (a.googleApps.isNotEmpty()) {
+                if (a.googleApps.isNotEmpty() || a.hasExplicitApps) {
                     put("apps", JSONArray().apply { a.googleApps.forEach { put(it) } })
                 }
                 if (!a.password.isNullOrBlank()) put("password", a.password)
@@ -295,35 +461,6 @@ object StoreService {
             .minOfOrNull { it.expires }
             ?: return null
         return min.toLong()
-    }
-
-    /**
-     * 清空重登时重建 runtime_cookies：以原始导入快照为准，若源文件缺失某些设备 ID cookie 则保留原有值。
-     * 不会改动 data/webdata/<账号>/localStorage.json（保留 hatch:debug:device-id）。
-     */
-    fun resetRuntimeCookiePreservingDeviceIds(account: Account): Int {
-        val rtFile = AppPaths.runtimeCookieFile(account.email)
-        val savedDeviceCookies = loadCookies(rtFile)
-            .filter { RESET_PRESERVED_DEVICE_COOKIES.contains(it.name) }
-
-        runCatching { if (rtFile.exists()) rtFile.delete() }
-
-        val srcFile = AppPaths.resolveSourceCookieFile(account)
-        val merged = if (srcFile != null) loadCookies(srcFile).toMutableList() else mutableListOf()
-        val keys = merged.map { normalizedDomainKey(it.domain, it.name) }.toMutableSet()
-
-        for (dc in savedDeviceCookies) {
-            val k = normalizedDomainKey(dc.domain, dc.name)
-            if (keys.add(k)) {
-                merged.add(dc)
-            }
-        }
-
-        if (merged.isNotEmpty()) {
-            saveCookies(rtFile, merged)
-        }
-        AppPaths.log("${account.email}: reset runtime cookie (preserved device IDs, total=${merged.size})")
-        return merged.size
     }
 
     /**

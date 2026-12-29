@@ -23,6 +23,14 @@ object MuseColors {
     val StatusRedSoft = Color(0x1AD1382E)
     val DotIdle = Color(0xFFCBD5E1)
     val SelectedCardBg = Color(0xFFF0F7FF)
+    val SiteMuse = Color(0xFF006BE0)
+    val SiteMuseSoft = Color(0x1F006BE0)
+    val SiteGoogle = Color(0xFF6E47D9)
+    val SiteGoogleSoft = Color(0x1F6E47D9)
+    val SiteAgy = Color(0xFF0D9488)
+    val SiteAgySoft = Color(0x1F0D9488)
+    val SiteMail = Color(0xFF64748B)
+    val SiteMailSoft = Color(0x1F64748B)
 }
 
 private val LightColors = lightColorScheme(

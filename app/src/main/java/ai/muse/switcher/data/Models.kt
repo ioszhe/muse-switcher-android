@@ -1,5 +1,26 @@
 package ai.muse.switcher.data
 
+enum class AccountSite(val raw: String, val label: String) {
+    MUSE("muse", "Muse"),
+    GOOGLE("google", "Google"),
+    MAIL("mail", "Mail");
+
+    companion object {
+        fun parse(raw: String?): AccountSite = when (raw.orEmpty().trim().lowercase()) {
+            "google", "gemini", "gemini.google.com", "antigravity", "agy", "antigravity.google", "antigravity.google.com" -> GOOGLE
+            "mail", "email", "generic", "other" -> MAIL
+            else -> MUSE
+        }
+    }
+}
+
+enum class GoogleSubFilter(val label: String) {
+    ALL("全部"),
+    GEMINI("Gemini"),
+    ANTIGRAVITY("AGY"),
+    UNTAGGED("未细分")
+}
+
 data class Account(
     val email: String,
     val type: String = "cookie", // "cookie" | "link" | "oauth"
@@ -12,6 +33,7 @@ data class Account(
     val site: String = "",
     val homeUrl: String = "",
     val googleApps: List<String> = emptyList(),
+    val hasExplicitApps: Boolean = false,
     val password: String? = null,
     val clientId: String? = null,
     val refreshToken: String? = null

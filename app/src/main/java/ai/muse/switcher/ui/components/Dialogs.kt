@@ -20,6 +20,8 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,6 +42,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ai.muse.switcher.data.AccountSite
 import ai.muse.switcher.ui.theme.MuseColors
 
 @Composable
@@ -440,6 +443,137 @@ fun LogViewerDialog(
         dismissButton = {
             TextButton(onClick = onClearLogs) {
                 Text("清空日志", color = MuseColors.StatusRed)
+            }
+        }
+    )
+}
+
+@Composable
+fun AccountMetaDialog(
+    email: String,
+    initialSite: AccountSite,
+    initialGoogleApps: List<String>,
+    initialHomeUrl: String,
+    initialCreatedBy: String,
+    onDismiss: () -> Unit,
+    onConfirm: (site: AccountSite, googleApps: List<String>, homeUrl: String, createdBy: String) -> Unit
+) {
+    var site by remember { mutableStateOf(initialSite) }
+    var hasGemini by remember { mutableStateOf("gemini" in initialGoogleApps) }
+    var hasAgy by remember { mutableStateOf("antigravity" in initialGoogleApps) }
+    var homeUrl by remember { mutableStateOf(initialHomeUrl) }
+    var createdBy by remember { mutableStateOf(initialCreatedBy) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text("分组与来源", fontWeight = FontWeight.SemiBold)
+                Text(email, fontSize = 11.sp, color = MuseColors.TextMuted)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("账号分组", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = MuseColors.TextPrimary)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (opt in AccountSite.entries) {
+                        val color = when (opt) {
+                            AccountSite.MUSE -> MuseColors.SiteMuse
+                            AccountSite.GOOGLE -> MuseColors.SiteGoogle
+                            AccountSite.MAIL -> MuseColors.SiteMail
+                        }
+                        val bg = when (opt) {
+                            AccountSite.MUSE -> MuseColors.SiteMuseSoft
+                            AccountSite.GOOGLE -> MuseColors.SiteGoogleSoft
+                            AccountSite.MAIL -> MuseColors.SiteMailSoft
+                        }
+                        FilterChip(
+                            selected = site == opt,
+                            onClick = { site = opt },
+                            label = { Text(opt.label, fontSize = 12.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = bg,
+                                selectedLabelColor = color
+                            )
+                        )
+                    }
+                }
+
+                if (site == AccountSite.GOOGLE) {
+                    Text("Google 细分标签（可多选）", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = MuseColors.TextPrimary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = hasGemini,
+                            onClick = { hasGemini = !hasGemini },
+                            label = { Text("Gemini", fontSize = 12.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MuseColors.SiteGoogleSoft,
+                                selectedLabelColor = MuseColors.SiteGoogle
+                            )
+                        )
+                        FilterChip(
+                            selected = hasAgy,
+                            onClick = { hasAgy = !hasAgy },
+                            label = { Text("AGY", fontSize = 12.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MuseColors.SiteAgySoft,
+                                selectedLabelColor = MuseColors.SiteAgy
+                            )
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = homeUrl,
+                    onValueChange = { homeUrl = it },
+                    label = { Text("默认打开网址（留空自动识别）", fontSize = 12.sp) },
+                    placeholder = {
+                        Text(
+                            when (site) {
+                                AccountSite.MUSE -> "https://muse.ai/"
+                                AccountSite.GOOGLE -> "https://gemini.google.com/app"
+                                AccountSite.MAIL -> "如 https://mail.163.com/"
+                            },
+                            fontSize = 12.sp
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = createdBy,
+                    onValueChange = { createdBy = it },
+                    label = { Text("创建来源（设备名，可手动修改）", fontSize = 12.sp) },
+                    placeholder = { Text("如 Mac mini / MacBook / Pixel", fontSize = 12.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val apps = if (site == AccountSite.GOOGLE) {
+                        buildList {
+                            if (hasGemini) add("gemini")
+                            if (hasAgy) add("antigravity")
+                        }
+                    } else {
+                        emptyList()
+                    }
+                    onConfirm(site, apps, homeUrl.trim(), createdBy.trim().take(60))
+                }
+            ) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
             }
         }
     )

@@ -59,6 +59,8 @@ import ai.muse.switcher.ui.theme.MuseColors
 @Composable
 fun BrowserScreen(
     session: IsolatedSession,
+    showQuotaAction: Boolean = true,
+    quickOpenItems: List<Pair<String, String>> = emptyList(),
     onBackToList: () -> Unit,
     onCopyUrl: (String) -> Unit,
     onResetAccount: () -> Unit,
@@ -179,11 +181,20 @@ fun BrowserScreen(
                                     leadingIcon = { Icon(Icons.Rounded.Save, null) },
                                     onClick = { menuExpanded = false; onPromoteBlank() }
                                 )
-                            } else {
+                            } else if (showQuotaAction) {
                                 DropdownMenuItem(
                                     text = { Text("刷额度") },
                                     leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
                                     onClick = { menuExpanded = false; onRefreshQuota() }
+                                )
+                            }
+                            for ((label, targetUrl) in quickOpenItems) {
+                                DropdownMenuItem(
+                                    text = { Text("打开 $label") },
+                                    onClick = {
+                                        menuExpanded = false
+                                        session.navigate(targetUrl)
+                                    }
                                 )
                             }
                             DropdownMenuItem(

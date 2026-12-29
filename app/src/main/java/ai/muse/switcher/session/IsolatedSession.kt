@@ -128,6 +128,7 @@ class IsolatedSession(
     val accountLabel: String,
     val cookieFile: File? = null,
     val isBlank: Boolean = false,
+    val site: String = "muse",
     private val initialUrl: String = MUSE_URL,
     val multiProfileSupported: Boolean = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE),
     private val onLoginChecked: (Boolean) -> Unit = {},
@@ -136,6 +137,7 @@ class IsolatedSession(
     private val onOpenPopup: (PopupSession) -> Unit = {},
     private val onClosePopup: (PopupSession) -> Unit = {}
 ) {
+    private val isMuse: Boolean get() = !isBlank && site == "muse"
     companion object {
         const val MUSE_URL = "https://muse.ai/"
         const val DOWNLOAD_BRIDGE_NAME = "MuseDownloadBridge"
@@ -395,7 +397,7 @@ class IsolatedSession(
             userAgentString = baseUa.replace("; wv", "").replace("Version/4.0 ", "")
         }
 
-        if (!isBlank) {
+        if (isMuse) {
             installLocalStorageRestoreScript(wv)
         }
         installDownloadSupport(wv)
@@ -653,7 +655,7 @@ class IsolatedSession(
     }
 
     private fun buildRestoreScript(): String? {
-        if (isBlank) return null
+        if (!isMuse) return null
         val savedLs = StoreService.readLocalStorageJson(email) ?: return null
         val escaped = JSONObject.quote(savedLs)
         return "try{if(location.hostname.indexOf('muse.ai')>=0){var d=JSON.parse($escaped);Object.keys(d).forEach(function(k){localStorage.setItem(k,d[k]);});}}catch(e){}"
@@ -701,13 +703,30 @@ class IsolatedSession(
 
     private fun prepareCookiesAndLoad() {
         if (disposed) return
+        val fileCookies = StoreService.loadCookies(cookieFile)
+
+        if (!isMuse) {
+            val targetUrl = initialUrl.trim()
+            val existingHeader = if (targetUrl.startsWith("http://", true) || targetUrl.startsWith("https://", true)) {
+                cookieManager.getCookie(targetUrl).orEmpty()
+            } else {
+                ""
+            }
+            if (existingHeader.isBlank() && fileCookies.isNotEmpty()) {
+                AppPaths.log("$email ($site): inject ${fileCookies.size} cookies")
+                injectCookies(fileCookies) { loadInitial() }
+            } else {
+                AppPaths.log("$email ($site): reuse persisted cookies (existing=${existingHeader.isNotBlank()})")
+                loadInitial()
+            }
+            return
+        }
+
         val existingMuseHeader = cookieManager.getCookie("https://muse.ai/").orEmpty()
         val existingMetaHeader = cookieManager.getCookie("https://meta.com/").orEmpty()
         val hasLogin = existingMuseHeader.contains("hatch_sess=") ||
             existingMuseHeader.contains("hatch_gw=") ||
             existingMuseHeader.contains("datr=")
-
-        val fileCookies = StoreService.loadCookies(cookieFile)
 
         if (hasLogin) {
             val existingHasMetaFs = existingMetaHeader.split(";")
@@ -745,21 +764,45 @@ class IsolatedSession(
         val target = initialUrl.trim()
         if (target.startsWith("http://", ignoreCase = true) ||
             target.startsWith("https://", ignoreCase = true)) {
-            if (!navigate(target)) loadMuse()
-        } else {
+            if (!navigate(target)) {
+                if (isMuse) loadMuse()
+            }
+        } else if (isMuse) {
             loadMuse()
+        } else {
+            currentUrl = BLANK_URL
+            webView.loadUrl(BLANK_URL)
         }
     }
 
     /**
      * 从当前会话的 CookieManager 读取 muse.ai / meta.com Cookie（兼容空白隔离页导出或转为正式账号）。
      */
+    private fun collectCookieTargets(): List<Pair<String, String>> {
+        if (isMuse) return COOKIE_URLS
+        val targets = LinkedHashMap<String, String>()
+        val existing = StoreService.loadCookies(cookieFile, filterExpired = false)
+        for (c in existing) {
+            val host = c.domain.trim().trimStart('.').lowercase(Locale.US)
+            if (host.isNotEmpty()) {
+                targets.putIfAbsent("https://$host/", if (c.domain.startsWith(".")) c.domain else host)
+            }
+        }
+        val cur = currentUrl.trim()
+        if (cur.startsWith("http://", true) || cur.startsWith("https://", true)) {
+            val host = runCatching { Uri.parse(cur).host.orEmpty().lowercase(Locale.US) }.getOrDefault("")
+            if (host.isNotEmpty()) targets.putIfAbsent("https://$host/", host)
+        }
+        return targets.entries.map { it.key to it.value }
+    }
+
     fun exportCookies(): List<CookieItem> {
         if (disposed) return emptyList()
         val seen = LinkedHashMap<String, CookieItem>()
         runCatching {
             cookieManager.flush()
-            for ((url, domain) in COOKIE_URLS) {
+            val urlTargets = if (isBlank) COOKIE_URLS else collectCookieTargets()
+            for ((url, domain) in urlTargets) {
                 val header = cookieManager.getCookie(url) ?: continue
                 for (pair in header.split(";")) {
                     val idx = pair.indexOf('=')
@@ -784,8 +827,7 @@ class IsolatedSession(
             if (cur.startsWith("http://", ignoreCase = true) || cur.startsWith("https://", ignoreCase = true)) {
                 val host = runCatching { Uri.parse(cur).host.orEmpty() }.getOrDefault("")
                 if (host.isNotBlank() &&
-                    !host.contains("muse.ai", ignoreCase = true) &&
-                    !host.contains("meta.com", ignoreCase = true)) {
+                    !urlTargets.any { it.second.trimStart('.').equals(host, ignoreCase = true) }) {
                     val header = cookieManager.getCookie(cur)
                     if (!header.isNullOrBlank()) {
                         for (pair in header.split(";")) {
@@ -931,7 +973,7 @@ class IsolatedSession(
         if (disposed || isBlank) return
         runCatching {
             cookieManager.flush()
-            for ((url, domain) in COOKIE_URLS) {
+            for ((url, domain) in collectCookieTargets()) {
                 val header = cookieManager.getCookie(url)
                 StoreService.mergeWebViewCookiesIntoRuntime(email, domain, header)
             }
@@ -944,6 +986,7 @@ class IsolatedSession(
         if (disposed || isBlank) return
         persistCookiesOnly()
 
+        if (!isMuse) return
         val url = webView.url ?: return
         val host = runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("")
         if (!host.contains("muse.ai", ignoreCase = true)) return
@@ -963,6 +1006,7 @@ class IsolatedSession(
     }
 
     private fun scheduleLoginCheck() {
+        if (!isMuse) return
         handler.removeCallbacks(loginCheckRunnable)
         loginCheckAttempt = 0
         handler.postDelayed(loginCheckRunnable, 2500L)
