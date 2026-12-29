@@ -82,7 +82,7 @@ fun UpdateDialog(
                         Text(
                             "正在从 GitHub 获取最新版本（当前 v${BuildConfig.VERSION_NAME}）…",
                             fontSize = 13.sp,
-                            color = MuseColors.TextSecondary
+                            color = MuseColors.TextMuted
                         )
                     }
                 }
@@ -90,7 +90,7 @@ fun UpdateDialog(
                     Text(
                         "当前版本 v${BuildConfig.VERSION_NAME} 已是最新版本。",
                         fontSize = 13.sp,
-                        color = MuseColors.TextSecondary
+                        color = MuseColors.TextMuted
                     )
                 }
                 is UpdateDialogState.Available -> {
@@ -116,7 +116,7 @@ fun UpdateDialog(
                                 Text(
                                     state.info.notes,
                                     fontSize = 12.sp,
-                                    color = MuseColors.TextSecondary,
+                                    color = MuseColors.TextMuted,
                                     lineHeight = 18.sp
                                 )
                             }
@@ -137,7 +137,7 @@ fun UpdateDialog(
                         Text(
                             "下载进度：${state.progress}%",
                             fontSize = 12.sp,
-                            color = MuseColors.TextSecondary
+                            color = MuseColors.TextMuted
                         )
                     }
                 }
@@ -146,7 +146,7 @@ fun UpdateDialog(
                         Text(
                             "v${state.info.version} 安装包已下载完成，点击「立即安装」拉起系统安装器。",
                             fontSize = 13.sp,
-                            color = MuseColors.TextSecondary
+                            color = MuseColors.TextMuted
                         )
                         if (state.needPermissionHint) {
                             Spacer(Modifier.height(2.dp))
