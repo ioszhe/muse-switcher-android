@@ -58,7 +58,10 @@ fun ImportDialog(
         onDismissRequest = onDismiss,
         title = { Text("导入账号 / Cookie", fontWeight = FontWeight.SemiBold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 FilledTonalButton(
                     onClick = onPickFile,
                     modifier = Modifier.fillMaxWidth()
@@ -157,7 +160,10 @@ fun PromoteBlankDialog(
         onDismissRequest = onDismiss,
         title = { Text("改邮箱并转为正式账号", fontWeight = FontWeight.SemiBold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     "将当前空白隔离页的 Cookie 与 localStorage（muse.ai）保存为正式持久化账号，后续自动落盘到 imported_cookies/ 与 runtime_cookies/。",
                     fontSize = 12.sp,
@@ -224,7 +230,10 @@ fun ChangeEmailDialog(
         onDismissRequest = onDismiss,
         title = { Text("修改邮箱（账号标识）", fontWeight = FontWeight.SemiBold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     "将同步迁移该账号的 Cookie 文件、localStorage（设备 ID）与额度缓存，并释放旧的隔离 Profile。",
                     fontSize = 12.sp,

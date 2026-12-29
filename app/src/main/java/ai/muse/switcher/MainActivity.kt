@@ -55,6 +55,8 @@ import ai.muse.switcher.ui.screens.AccountUiState
 import ai.muse.switcher.ui.screens.BrowserScreen
 import ai.muse.switcher.ui.screens.GroupCounts
 import ai.muse.switcher.ui.screens.PopupDialog
+import ai.muse.switcher.ui.screens.SOURCE_NONE_KEY
+import ai.muse.switcher.ui.screens.SourceOption
 import ai.muse.switcher.ui.screens.formatExpiryShort
 import ai.muse.switcher.ui.theme.MuseSwitcherTheme
 import kotlinx.coroutines.Dispatchers
@@ -155,6 +157,7 @@ class MainActivity : ComponentActivity() {
         var searchQuery by remember { mutableStateOf("") }
         var selectedGroup by remember { mutableStateOf<AccountSite?>(null) }
         var selectedGoogleSub by remember { mutableStateOf(GoogleSubFilter.ALL) }
+        var selectedSource by remember { mutableStateOf<String?>(null) }
         var activeSessionKey by remember { mutableStateOf<String?>(null) }
         var isRefreshingQuotas by remember { mutableStateOf(false) }
 
@@ -516,7 +519,39 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            val filteredItems = remember(allStates, searchQuery, selectedGroup, selectedGoogleSub) {
+            val sourceOptions = remember(allStates) {
+                val map = linkedMapOf<String, Int>()
+                var noneCount = 0
+                for (st in allStates) {
+                    val cb = st.account.createdBy?.trim().orEmpty()
+                    if (cb.isEmpty()) {
+                        noneCount++
+                    } else {
+                        map[cb] = (map[cb] ?: 0) + 1
+                    }
+                }
+                val named = map.entries
+                    .sortedBy { it.key.lowercase() }
+                    .map { SourceOption(key = it.key, label = it.key, count = it.value) }
+                if (noneCount > 0) {
+                    named + SourceOption(key = SOURCE_NONE_KEY, label = "无来源", count = noneCount)
+                } else {
+                    named
+                }
+            }
+
+            val effectiveSource = remember(selectedSource, sourceOptions) {
+                val cur = selectedSource
+                if (cur != null && sourceOptions.any { it.key == cur }) cur else null
+            }
+
+            LaunchedEffect(selectedSource, effectiveSource) {
+                if (selectedSource != null && effectiveSource == null) {
+                    selectedSource = null
+                }
+            }
+
+            val filteredItems = remember(allStates, searchQuery, selectedGroup, selectedGoogleSub, effectiveSource) {
                 val q = searchQuery.trim().lowercase()
                 allStates.filter { st ->
                     val matchSearch = q.isEmpty() ||
@@ -529,7 +564,13 @@ class MainActivity : ComponentActivity() {
                         GoogleSubFilter.ANTIGRAVITY -> "antigravity" in st.googleApps
                         GoogleSubFilter.UNTAGGED -> st.googleApps.isEmpty()
                     }
-                    matchSearch && matchGroup && matchSub
+                    val cb = st.account.createdBy?.trim().orEmpty()
+                    val matchSource = when (effectiveSource) {
+                        null -> true
+                        SOURCE_NONE_KEY -> cb.isEmpty()
+                        else -> cb == effectiveSource
+                    }
+                    matchSearch && matchGroup && matchSub && matchSource
                 }
             }
 
@@ -538,8 +579,10 @@ class MainActivity : ComponentActivity() {
                 totalCount = accounts.size,
                 activeCount = sessionPool.activeCount,
                 groupCounts = groupCounts,
+                sourceOptions = sourceOptions,
                 selectedGroup = selectedGroup,
                 selectedGoogleSub = selectedGoogleSub,
+                selectedSource = effectiveSource,
                 searchQuery = searchQuery,
                 multiProfileSupported = sessionPool.multiProfileSupported,
                 isRefreshingQuotas = isRefreshingQuotas,
@@ -558,6 +601,7 @@ class MainActivity : ComponentActivity() {
                     if (next != AccountSite.GOOGLE) selectedGoogleSub = GoogleSubFilter.ALL
                 },
                 onSelectGoogleSub = { selectedGoogleSub = it },
+                onSelectSource = { selectedSource = it },
                 onSearchChange = { searchQuery = it },
                 onOpenAccount = { acc ->
                     val s = sessionPool.openAccount(acc)
@@ -625,7 +669,15 @@ class MainActivity : ComponentActivity() {
             ImportDialog(
                 onDismiss = { showImportDialog = false },
                 onPickFile = {
-                    openFileLauncher.launch(arrayOf("text/plain", "application/json", "*/*"))
+                    runCatching {
+                        openFileLauncher.launch(arrayOf("text/plain", "application/json", "*/*"))
+                    }.onFailure { err ->
+                        Toast.makeText(
+                            this@MainActivity,
+                            "无法打开文件选择器：${err.message ?: "未找到可用应用"}",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 },
                 onImportPaste = { emailHint, raw -> importFromText(emailHint, raw) }
             )

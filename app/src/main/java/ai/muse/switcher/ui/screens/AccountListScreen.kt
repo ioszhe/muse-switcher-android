@@ -21,13 +21,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Computer
@@ -65,6 +68,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.zIndex
 import ai.muse.switcher.BuildConfig
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -93,6 +97,14 @@ data class AccountUiState(
     val hasDeviceId: Boolean
 )
 
+const val SOURCE_NONE_KEY = "__NONE__"
+
+data class SourceOption(
+    val key: String,
+    val label: String,
+    val count: Int
+)
+
 data class GroupCounts(
     val all: Int = 0,
     val muse: Int = 0,
@@ -109,8 +121,10 @@ fun AccountListScreen(
     totalCount: Int,
     activeCount: Int,
     groupCounts: GroupCounts,
+    sourceOptions: List<SourceOption>,
     selectedGroup: AccountSite?,
     selectedGoogleSub: GoogleSubFilter,
+    selectedSource: String?,
     searchQuery: String,
     multiProfileSupported: Boolean,
     isRefreshingQuotas: Boolean,
@@ -119,6 +133,7 @@ fun AccountListScreen(
     onCheckUpdate: () -> Unit = {},
     onSelectGroup: (AccountSite?) -> Unit,
     onSelectGoogleSub: (GoogleSubFilter) -> Unit,
+    onSelectSource: (String?) -> Unit,
     onSearchChange: (String) -> Unit,
     onOpenAccount: (Account) -> Unit,
     onOpenBlank: () -> Unit,
@@ -144,7 +159,8 @@ fun AccountListScreen(
                 onClick = onOpenImport,
                 containerColor = MuseColors.AccentBlue,
                 contentColor = Color.White,
-                shape = RoundedCornerShape(16.dp)
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.zIndex(2f)
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = "导入")
             }
@@ -158,101 +174,195 @@ fun AccountListScreen(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // 顶部卡片栏
+            // 顶部卡片栏（两行布局，避免窄屏拥挤）
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MuseColors.CardBg,
                 border = BorderStroke(1.dp, MuseColors.CardBorder),
                 shadowElevation = 2.dp
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.app_icon),
-                        contentDescription = "上号器 2.0",
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
                         modifier = Modifier
-                            .size(32.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.app_icon),
+                            contentDescription = "上号器 2.0",
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 "上号器 v${BuildConfig.VERSION_NAME}",
-                                fontSize = 15.sp,
+                                fontSize = 16.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MuseColors.TextPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
                             Text(
                                 "$totalCount 个账号 · $activeCount 个已开",
-                                fontSize = 11.sp,
+                                fontSize = 11.5.sp,
                                 color = MuseColors.TextMuted,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
+                                overflow = TextOverflow.Ellipsis
                             )
-                            val hasUpdate = !availableUpdateVersion.isNullOrBlank()
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(
-                                        if (hasUpdate) MuseColors.StatusRed.copy(alpha = 0.12f)
-                                        else MuseColors.AccentBlueSoft
-                                    )
-                                    .clickable { onCheckUpdate() }
-                                    .padding(horizontal = 6.dp, vertical = 1.dp)
-                            ) {
-                                Text(
-                                    if (hasUpdate) "更新 v$availableUpdateVersion" else "检查更新",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (hasUpdate) MuseColors.StatusRed else MuseColors.AccentBlue,
-                                    maxLines = 1
-                                )
-                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        val hasUpdate = !availableUpdateVersion.isNullOrBlank()
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (hasUpdate) MuseColors.StatusRed.copy(alpha = 0.12f) else MuseColors.AccentBlueSoft,
+                            border = BorderStroke(
+                                1.dp,
+                                if (hasUpdate) MuseColors.StatusRed.copy(alpha = 0.25f) else MuseColors.AccentBlue.copy(alpha = 0.18f)
+                            ),
+                            modifier = Modifier.clickable { onCheckUpdate() }
+                        ) {
+                            Text(
+                                if (hasUpdate) "更新 v$availableUpdateVersion" else "检查更新",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (hasUpdate) MuseColors.StatusRed else MuseColors.AccentBlue,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
                         }
                     }
-                    IconButton(onClick = onOpenBlank, modifier = Modifier.size(36.dp)) {
-                        Icon(
-                            Icons.Rounded.Tab,
-                            contentDescription = "空白隔离页",
-                            tint = MuseColors.TextPrimary
-                        )
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
+                            .height(0.5.dp)
+                            .background(MuseColors.SubtleBorder)
+                    )
+
+                    var sourceMenuExpanded by remember { mutableStateOf(false) }
+                    val currentSourceLabel = if (selectedSource == null) {
+                        "全部来源"
+                    } else {
+                        sourceOptions.firstOrNull { it.key == selectedSource }?.label ?: selectedSource
                     }
-                    IconButton(onClick = onRefreshAccounts, modifier = Modifier.size(36.dp)) {
-                        Icon(
-                            Icons.Rounded.Refresh,
-                            contentDescription = "刷新账号状态",
-                            tint = MuseColors.AccentBlue
-                        )
-                    }
-                    IconButton(onClick = onOpenSync, modifier = Modifier.size(36.dp)) {
-                        Icon(
-                            Icons.Rounded.CloudSync,
-                            contentDescription = "WebDAV 同步",
-                            tint = MuseColors.AccentBlue
-                        )
-                    }
-                    IconButton(onClick = onOpenSettings, modifier = Modifier.size(36.dp)) {
-                        Icon(
-                            Icons.Rounded.Settings,
-                            contentDescription = "设置",
-                            tint = MuseColors.TextPrimary
-                        )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // 与 Mac 一致的来源下拉胶囊
+                        if (sourceOptions.isNotEmpty() || selectedSource != null) {
+                            Box {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (selectedSource == null) Color(0x126B7280) else MuseColors.AccentBlueSoft,
+                                    modifier = Modifier
+                                        .widthIn(max = 156.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable { sourceMenuExpanded = true }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Computer,
+                                            contentDescription = "来源筛选",
+                                            tint = if (selectedSource == null) MuseColors.TextMuted else MuseColors.AccentBlue,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            currentSourceLabel,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (selectedSource == null) FontWeight.Normal else FontWeight.SemiBold,
+                                            color = if (selectedSource == null) MuseColors.TextMuted else MuseColors.AccentBlue,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        Icon(
+                                            Icons.Rounded.ArrowDropDown,
+                                            contentDescription = null,
+                                            tint = if (selectedSource == null) MuseColors.TextMuted else MuseColors.AccentBlue,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                DropdownMenu(
+                                    expanded = sourceMenuExpanded,
+                                    onDismissRequest = { sourceMenuExpanded = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("全部来源 (${groupCounts.all})") },
+                                        trailingIcon = {
+                                            if (selectedSource == null) {
+                                                Icon(Icons.Rounded.Check, null, tint = MuseColors.AccentBlue, modifier = Modifier.size(16.dp))
+                                            }
+                                        },
+                                        onClick = {
+                                            sourceMenuExpanded = false
+                                            onSelectSource(null)
+                                        }
+                                    )
+                                    sourceOptions.forEach { opt ->
+                                        DropdownMenuItem(
+                                            text = { Text("${opt.label} (${opt.count})") },
+                                            trailingIcon = {
+                                                if (selectedSource == opt.key) {
+                                                    Icon(Icons.Rounded.Check, null, tint = MuseColors.AccentBlue, modifier = Modifier.size(16.dp))
+                                                }
+                                            },
+                                            onClick = {
+                                                sourceMenuExpanded = false
+                                                onSelectSource(opt.key)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.weight(1f))
+
+                        IconButton(onClick = onOpenBlank, modifier = Modifier.size(36.dp)) {
+                            Icon(
+                                Icons.Rounded.Tab,
+                                contentDescription = "空白隔离页",
+                                tint = MuseColors.TextPrimary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        IconButton(onClick = onRefreshAccounts, modifier = Modifier.size(36.dp)) {
+                            Icon(
+                                Icons.Rounded.Refresh,
+                                contentDescription = "刷新账号状态",
+                                tint = MuseColors.AccentBlue,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        IconButton(onClick = onOpenSync, modifier = Modifier.size(36.dp)) {
+                            Icon(
+                                Icons.Rounded.CloudSync,
+                                contentDescription = "WebDAV 同步",
+                                tint = MuseColors.AccentBlue,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        IconButton(onClick = onOpenSettings, modifier = Modifier.size(36.dp)) {
+                            Icon(
+                                Icons.Rounded.Settings,
+                                contentDescription = "设置",
+                                tint = MuseColors.TextPrimary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -435,8 +545,8 @@ fun AccountListScreen(
                     itemsIndexed(items, key = { _, it -> it.account.email }) { index, item ->
                         AccountCard(
                             item = item,
-                            canMoveUp = searchQuery.isBlank() && selectedGroup == null && index > 0,
-                            canMoveDown = searchQuery.isBlank() && selectedGroup == null && index < items.lastIndex,
+                            canMoveUp = searchQuery.isBlank() && selectedGroup == null && selectedSource == null && index > 0,
+                            canMoveDown = searchQuery.isBlank() && selectedGroup == null && selectedSource == null && index < items.lastIndex,
                             onClick = { onOpenAccount(item.account) },
                             onRefreshQuota = { onRefreshSingleQuota(item.account) },
                             onReset = { onResetAccount(item.account) },
