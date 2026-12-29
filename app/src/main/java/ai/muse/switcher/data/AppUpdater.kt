@@ -28,14 +28,27 @@ data class UpdateInfo(
 )
 
 object AppUpdater {
-    private const val LATEST_RELEASE_URL =
-        "https://api.github.com/repos/ioszhe/muse-switcher-android/releases/latest"
+    private const val REPO = "ioszhe/muse-switcher-android"
+    private const val LATEST_WEB_URL = "https://github.com/$REPO/releases/latest"
+    private const val RELEASE_TAG_API_PREFIX = "https://api.github.com/repos/$REPO/releases/tags/"
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
+        .build()
+
+    private val noRedirectClient = client.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .build()
+
+    private val metaClient = client.newBuilder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
         .build()
 
     fun normalizeVersion(raw: String): String =
@@ -60,53 +73,85 @@ object AppUpdater {
 
     suspend fun checkLatest(): Result<UpdateInfo?> = withContext(Dispatchers.IO) {
         runCatching {
-            val req = Request.Builder()
-                .url(LATEST_RELEASE_URL)
-                .header("Accept", "application/vnd.github+json")
-                .header("User-Agent", "MuseSwitcherAndroid/${BuildConfig.VERSION_NAME}")
+            // 优先通过 GitHub Web 302 跳转获取最新 tag，避免 api.github.com 匿名 IP 限流 (HTTP 403)
+            val webReq = Request.Builder()
+                .url(LATEST_WEB_URL)
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) MuseSwitcher/${BuildConfig.VERSION_NAME}")
+                .get()
                 .build()
 
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    error("检查更新失败 (HTTP ${resp.code})")
+            val tag = noRedirectClient.newCall(webReq).execute().use { resp ->
+                when (resp.code) {
+                    in 300..399 -> {
+                        val loc = resp.header("Location").orEmpty()
+                        val marker = "/releases/tag/"
+                        val idx = loc.indexOf(marker)
+                        if (idx >= 0) {
+                            loc.substring(idx + marker.length).substringBefore("?").substringBefore("#").trim()
+                        } else {
+                            ""
+                        }
+                    }
+                    200 -> {
+                        // 某些代理可能会跟随重定向，兜底从最终 URL 提取
+                        val finalUrl = resp.request.url.toString()
+                        val marker = "/releases/tag/"
+                        val idx = finalUrl.indexOf(marker)
+                        if (idx >= 0) finalUrl.substring(idx + marker.length).trim() else ""
+                    }
+                    else -> error("检查更新失败 (HTTP ${resp.code})")
                 }
-                val body = resp.body?.string().orEmpty()
-                if (body.isBlank()) error("返回内容为空")
-                val json = JSONObject(body)
-                val tag = json.optString("tag_name", "").trim()
-                if (tag.isBlank()) error("未获取到最新版本号")
-                val remoteVer = normalizeVersion(tag)
-                if (!isNewerVersion(remoteVer, BuildConfig.VERSION_NAME)) {
-                    return@runCatching null
-                }
+            }
 
-                val assets = json.optJSONArray("assets")
-                var apkUrl = ""
-                var apkSize = 0L
-                if (assets != null) {
-                    for (i in 0 until assets.length()) {
-                        val a = assets.optJSONObject(i) ?: continue
-                        val name = a.optString("name", "")
-                        if (name.endsWith(".apk", ignoreCase = true)) {
-                            apkUrl = a.optString("browser_download_url", "")
-                            apkSize = a.optLong("size", 0L)
-                            break
+            if (tag.isBlank()) error("未获取到最新版本号")
+            val remoteVer = normalizeVersion(tag)
+            if (!isNewerVersion(remoteVer, BuildConfig.VERSION_NAME)) {
+                return@runCatching null
+            }
+
+            var apkUrl = "https://github.com/$REPO/releases/download/$tag/muse-switcher-android-$tag.apk"
+            var apkSize = 0L
+            var notes = "检测到新版本 $tag，点击「一键更新」直接下载安装。"
+            val htmlUrl = "https://github.com/$REPO/releases/tag/$tag"
+
+            // 可选：补充更新日志与文件大小（若 API 限流 403 或超时则静默忽略）
+            runCatching {
+                val metaReq = Request.Builder()
+                    .url("$RELEASE_TAG_API_PREFIX$tag")
+                    .header("Accept", "application/vnd.github+json")
+                    .header("User-Agent", "MuseSwitcherAndroid/${BuildConfig.VERSION_NAME}")
+                    .build()
+                metaClient.newCall(metaReq).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val body = resp.body?.string().orEmpty()
+                    if (body.isBlank()) return@use
+                    val json = JSONObject(body)
+                    val apiNotes = json.optString("body", "").trim()
+                    if (apiNotes.isNotBlank()) notes = apiNotes
+                    val assets = json.optJSONArray("assets")
+                    if (assets != null) {
+                        for (i in 0 until assets.length()) {
+                            val a = assets.optJSONObject(i) ?: continue
+                            val name = a.optString("name", "")
+                            if (name.endsWith(".apk", ignoreCase = true)) {
+                                val u = a.optString("browser_download_url", "")
+                                if (u.isNotBlank()) apkUrl = u
+                                apkSize = a.optLong("size", 0L)
+                                break
+                            }
                         }
                     }
                 }
-                if (apkUrl.isBlank()) {
-                    error("最新版本 $tag 尚未上传 APK 安装包")
-                }
-
-                UpdateInfo(
-                    version = remoteVer,
-                    tagName = tag,
-                    notes = json.optString("body", "").trim(),
-                    apkUrl = apkUrl,
-                    apkSize = apkSize,
-                    htmlUrl = json.optString("html_url", "")
-                )
             }
+
+            UpdateInfo(
+                version = remoteVer,
+                tagName = tag,
+                notes = notes,
+                apkUrl = apkUrl,
+                apkSize = apkSize,
+                htmlUrl = htmlUrl
+            )
         }
     }
 

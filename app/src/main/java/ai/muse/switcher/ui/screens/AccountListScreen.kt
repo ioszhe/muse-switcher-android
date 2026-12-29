@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
@@ -601,14 +602,25 @@ private fun AccountCard(
 
                         if (!account.createdBy.isNullOrBlank()) {
                             Spacer(Modifier.width(6.dp))
-                            Text(
-                                account.createdBy,
-                                fontSize = 10.sp,
-                                color = MuseColors.TextMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 82.dp)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Computer,
+                                    contentDescription = "创建来源",
+                                    tint = MuseColors.TextMuted.copy(alpha = 0.8f),
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    account.createdBy,
+                                    fontSize = 10.sp,
+                                    color = MuseColors.TextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 72.dp)
+                                )
+                            }
                         }
                     }
 
