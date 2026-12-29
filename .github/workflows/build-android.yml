@@ -80,7 +80,7 @@ jobs:
           if [[ "$TAG" == v* ]]; then
             APK="muse-switcher-android-${TAG}.apk"
           else
-            APK="muse-switcher-android-v2.0.11.apk"
+            APK="muse-switcher-android-v2.0.12.apk"
           fi
           cp app/build/outputs/apk/release/app-release.apk "dist/${APK}"
           echo "APK_NAME=${APK}" >> "$GITHUB_ENV"

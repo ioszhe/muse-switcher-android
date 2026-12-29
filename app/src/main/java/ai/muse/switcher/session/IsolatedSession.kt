@@ -1159,12 +1159,12 @@ class IsolatedSession(
                 fileChooserParams: FileChooserParams?
             ): Boolean {
                 val cb = filePathCallback ?: return false
-                return onFileChooser(cb, fileChooserParams)
+                return this@IsolatedSession.onFileChooser(cb, fileChooserParams)
             }
 
             override fun onPermissionRequest(request: PermissionRequest?) {
                 val req = request ?: return
-                onPermissionRequest(req)
+                this@IsolatedSession.onPermissionRequest(req)
             }
         }
 
@@ -1317,12 +1317,12 @@ class IsolatedSession(
             fileChooserParams: FileChooserParams?
         ): Boolean {
             val cb = filePathCallback ?: return false
-            return onFileChooser(cb, fileChooserParams)
+            return this@IsolatedSession.onFileChooser(cb, fileChooserParams)
         }
 
         override fun onPermissionRequest(request: PermissionRequest?) {
             val req = request ?: return
-            onPermissionRequest(req)
+            this@IsolatedSession.onPermissionRequest(req)
         }
     }
 }
