@@ -30,6 +30,15 @@ object StoreService {
                     val o = arr.optJSONObject(i) ?: continue
                     val email = o.optString("email").trim()
                     if (email.isEmpty()) continue
+                    val appsArr = o.optJSONArray("apps")
+                    val googleApps = buildList {
+                        if (appsArr != null) {
+                            for (j in 0 until appsArr.length()) {
+                                val app = appsArr.optString(j).trim().lowercase(Locale.US)
+                                if (app.isNotEmpty() && !contains(app)) add(app)
+                            }
+                        }
+                    }
                     add(
                         Account(
                             email = email,
@@ -37,7 +46,12 @@ object StoreService {
                             secret = o.optString("secret", ""),
                             profileId = o.optString("profileId", ""),
                             lastUsed = o.optLong("lastUsed", 0L),
+                            updatedAt = o.optLong("updatedAt", 0L),
                             name = o.optString("name", "").takeIf { it.isNotBlank() },
+                            createdBy = o.optString("createdBy", "").takeIf { it.isNotBlank() },
+                            site = o.optString("site", ""),
+                            homeUrl = o.optString("homeUrl", ""),
+                            googleApps = googleApps,
                             password = o.optString("password", "").takeIf { it.isNotBlank() },
                             clientId = o.optString("client_id", "").takeIf { it.isNotBlank() },
                             refreshToken = o.optString("refresh_token", "").takeIf { it.isNotBlank() }
@@ -57,7 +71,14 @@ object StoreService {
                 put("secret", a.secret)
                 put("profileId", a.profileId)
                 put("lastUsed", a.lastUsed)
+                if (a.updatedAt > 0L) put("updatedAt", a.updatedAt)
                 if (!a.name.isNullOrBlank()) put("name", a.name)
+                if (!a.createdBy.isNullOrBlank()) put("createdBy", a.createdBy)
+                if (a.site.isNotBlank()) put("site", a.site)
+                if (a.homeUrl.isNotBlank()) put("homeUrl", a.homeUrl)
+                if (a.googleApps.isNotEmpty()) {
+                    put("apps", JSONArray().apply { a.googleApps.forEach { put(it) } })
+                }
                 if (!a.password.isNullOrBlank()) put("password", a.password)
                 if (!a.clientId.isNullOrBlank()) put("client_id", a.clientId)
                 if (!a.refreshToken.isNullOrBlank()) put("refresh_token", a.refreshToken)
@@ -72,15 +93,91 @@ object StoreService {
         if (!file.exists()) return AppConfig(keepAlive = 2)
         return runCatching {
             val o = JSONObject(file.readText(Charsets.UTF_8))
-            AppConfig(keepAlive = o.optInt("KeepAlive", 2).coerceIn(1, 10))
+            val dArr = o.optJSONArray("CookieDomains")
+            val domains = buildList {
+                if (dArr != null) {
+                    for (i in 0 until dArr.length()) {
+                        val d = dArr.optString(i).trim()
+                        if (d.isNotEmpty() && !contains(d)) add(d)
+                    }
+                }
+            }.ifEmpty { listOf("muse.ai", "meta.com") }
+            AppConfig(
+                keepAlive = o.optInt("KeepAlive", 2).coerceIn(1, 10),
+                cookieDomains = domains
+            )
         }.getOrDefault(AppConfig(keepAlive = 2))
     }
 
     fun saveConfig(config: AppConfig) {
         val o = JSONObject().apply {
             put("KeepAlive", config.keepAlive.coerceIn(1, 10))
+            put("CookieDomains", JSONArray().apply {
+                config.cookieDomains.ifEmpty { listOf("muse.ai", "meta.com") }.forEach { put(it) }
+            })
         }
         AppPaths.configFile.writeText(o.toString(2), Charsets.UTF_8)
+    }
+
+    fun loadDeletedMap(): MutableMap<String, Long> {
+        val file = AppPaths.syncMetaFile
+        if (!file.exists()) return mutableMapOf()
+        return runCatching {
+            val root = JSONObject(file.readText(Charsets.UTF_8))
+            val del = root.optJSONObject("deleted") ?: return@runCatching mutableMapOf()
+            val map = mutableMapOf<String, Long>()
+            val keys = del.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = del.optLong(k, 0L)
+                if (v > 0L) map[k] = v
+            }
+            map
+        }.getOrDefault(mutableMapOf())
+    }
+
+    fun saveDeletedMap(deleted: Map<String, Long>, lastSyncAt: Long? = null) {
+        val prev = runCatching {
+            if (AppPaths.syncMetaFile.exists()) JSONObject(AppPaths.syncMetaFile.readText(Charsets.UTF_8))
+            else JSONObject()
+        }.getOrDefault(JSONObject())
+        val delObj = JSONObject()
+        deleted.forEach { (k, v) -> if (v > 0L) delObj.put(k, v) }
+        prev.put("deleted", delObj)
+        if (lastSyncAt != null && lastSyncAt > 0L) prev.put("lastSyncAt", lastSyncAt)
+        AppPaths.syncMetaFile.writeText(prev.toString(2), Charsets.UTF_8)
+    }
+
+    fun recordDeleted(email: String, ts: Long = System.currentTimeMillis() / 1000L) {
+        if (email.isBlank()) return
+        val map = loadDeletedMap()
+        map[email] = ts
+        saveDeletedMap(map)
+    }
+
+    fun clearDeleted(email: String) {
+        if (email.isBlank()) return
+        val map = loadDeletedMap()
+        if (map.remove(email) != null) saveDeletedMap(map)
+    }
+
+    fun loadOrderUpdatedAt(): Long {
+        val file = AppPaths.syncMetaFile
+        if (!file.exists()) return 0L
+        return runCatching {
+            JSONObject(file.readText(Charsets.UTF_8)).optLong("orderUpdatedAt", 0L)
+        }.getOrDefault(0L)
+    }
+
+    fun saveOrderUpdatedAt(ts: Long? = null) {
+        val prev = runCatching {
+            if (AppPaths.syncMetaFile.exists()) JSONObject(AppPaths.syncMetaFile.readText(Charsets.UTF_8))
+            else JSONObject()
+        }.getOrDefault(JSONObject())
+        val prevTs = prev.optLong("orderUpdatedAt", 0L)
+        val nextTs = ts ?: maxOf(System.currentTimeMillis() / 1000L, prevTs + 1L)
+        prev.put("orderUpdatedAt", nextTs)
+        AppPaths.syncMetaFile.writeText(prev.toString(2), Charsets.UTF_8)
     }
 
     fun parseAccountLine(rawLine: String): Account? {

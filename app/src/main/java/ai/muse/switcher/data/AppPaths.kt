@@ -24,6 +24,9 @@ object AppPaths {
     val quotasFile: File
         get() = File(dataDir, "quotas.json")
 
+    val syncMetaFile: File
+        get() = File(dataDir, "sync_meta.json")
+
     val actionCacheFile: File
         get() = File(dataDir, "quota_action.txt")
 

@@ -55,6 +55,7 @@ object QuotaService {
                     detail = o.optString("detail", ""),
                     extra = o.optString("extra", ""),
                     status = o.optString("status", ""),
+                    source = o.optString("source", ""),
                     ts = o.optLong("ts", 0L),
                     error = o.optString("error", "").takeIf { it.isNotBlank() }
                 )
@@ -74,6 +75,7 @@ object QuotaService {
                 put("detail", q.detail)
                 put("extra", q.extra)
                 put("status", q.status)
+                if (q.source.isNotBlank()) put("source", q.source)
                 put("ts", q.ts)
                 if (!q.error.isNullOrBlank()) put("error", q.error)
             }

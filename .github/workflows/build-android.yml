@@ -103,11 +103,12 @@ jobs:
           cat <<EOF > /tmp/release-notes.md
           ## 更新内容 (${TAG})
 
-          - **空白隔离页支持导出 Cookie 与转为正式账号**：
-            - 空白隔离页支持直接从当前会话 \`CookieManager\` 导出 \`muse.ai\` / \`meta.com\` Cookie，并同步保存 \`localStorage\` 设备 ID（\`hatch:debug:device-id\`）
-            - 新增「改邮箱并转为正式账号」弹窗（支持填写新邮箱/标识与可选备注名）
-          - **支持修改账号邮箱**：正式账号菜单新增「修改邮箱」，更新账号标识并保留会话
-          - 保留 Multi-Profile 隔离、\`meta.com\` 弹窗同步、视频下载（含 \`blob:\` / \`data:\`）、「清空重登」保留设备 ID、额度查询等既有功能
+          - **新增 WebDAV 加密跨端同步（Mac / Windows / Android / iOS 通用）**：
+            - 共用 \`.musesync\` 加密格式（\`PBKDF2-HMAC-SHA256\` + \`AES-256-GCM\` + \`gzip\`）
+            - 内置坚果云模板，支持测试连接、拉取合并、推送合并、强制覆盖远端
+            - 完整同步账号列表、分组/标签、Cookie、Muse \`localStorage\`（设备 ID）、额度缓存、删除记录与 **账号顺序**
+            - 新增「本机名称」设置，自动记录每个账号的创建来源（\`createdBy\`）
+          - 保留 Multi-Profile 隔离、\`meta.com\` 弹窗同步、视频下载、空白隔离页导出/转正式账号、「清空重登」保留设备 ID、修改邮箱与额度查询
 
           ### 安装说明
           - 附件 APK（\`${APK_NAME}\`）已使用固定正式签名构建，后续版本可直接覆盖升级（无需再卸载）

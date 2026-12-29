@@ -28,6 +28,9 @@ import ai.muse.switcher.data.AppPaths
 import ai.muse.switcher.data.QuotaInfo
 import ai.muse.switcher.data.QuotaService
 import ai.muse.switcher.data.StoreService
+import ai.muse.switcher.data.MuseSyncCrypto
+import ai.muse.switcher.data.WebDavConfig
+import ai.muse.switcher.data.WebDavSyncService
 import ai.muse.switcher.session.IsolatedSession
 import ai.muse.switcher.session.PopupSession
 import ai.muse.switcher.session.SessionPool
@@ -38,13 +41,17 @@ import ai.muse.switcher.ui.components.LogViewerDialog
 import ai.muse.switcher.ui.components.PromoteBlankDialog
 import ai.muse.switcher.ui.components.RenameDialog
 import ai.muse.switcher.ui.components.SettingsDialog
+import ai.muse.switcher.ui.components.WebDavSyncDialog
 import ai.muse.switcher.ui.screens.AccountListScreen
 import ai.muse.switcher.ui.screens.AccountUiState
 import ai.muse.switcher.ui.screens.BrowserScreen
 import ai.muse.switcher.ui.screens.PopupDialog
 import ai.muse.switcher.ui.screens.formatExpiryShort
 import ai.muse.switcher.ui.theme.MuseSwitcherTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.util.Collections
 
 class MainActivity : ComponentActivity() {
@@ -134,11 +141,17 @@ class MainActivity : ComponentActivity() {
         }
 
         var keepAlive by remember { mutableIntStateOf(initialConfig.keepAlive) }
+        var appConfig by remember { mutableStateOf(initialConfig) }
         var searchQuery by remember { mutableStateOf("") }
         var activeSessionKey by remember { mutableStateOf<String?>(null) }
         var isRefreshingQuotas by remember { mutableStateOf(false) }
 
         var showImportDialog by remember { mutableStateOf(false) }
+        var showWebDavDialog by remember { mutableStateOf(false) }
+        var webDavConfig by remember { mutableStateOf(WebDavConfig.load(this@MainActivity)) }
+        var webDavWorking by remember { mutableStateOf(false) }
+        var webDavStatus by remember { mutableStateOf("") }
+        var webDavIsError by remember { mutableStateOf(false) }
         var showSettingsDialog by remember { mutableStateOf(false) }
         var showLogsDialog by remember { mutableStateOf(false) }
         var logText by remember { mutableStateOf("") }
@@ -168,11 +181,14 @@ class MainActivity : ComponentActivity() {
             StoreService.saveCookies(impFile, cookies)
             StoreService.saveCookies(rtFile, cookies)
 
+            val nowSec = System.currentTimeMillis() / 1000L
+            val devName = WebDavConfig.load(this@MainActivity).effectiveDeviceName
+            StoreService.clearDeleted(cleanEmail)
             val idx = accounts.indexOfFirst { it.email.equals(cleanEmail, ignoreCase = true) }
             if (idx >= 0) {
-                accounts[idx] = accounts[idx].copy(type = "cookie", secret = impFile.absolutePath)
+                accounts[idx] = accounts[idx].copy(type = "cookie", secret = impFile.absolutePath, updatedAt = nowSec)
             } else {
-                accounts.add(Account(email = cleanEmail, type = "cookie", secret = impFile.absolutePath))
+                accounts.add(Account(email = cleanEmail, type = "cookie", secret = impFile.absolutePath, updatedAt = nowSec, createdBy = devName))
             }
             saveAccounts()
             return true
@@ -414,6 +430,12 @@ class MainActivity : ComponentActivity() {
                     activeSessionKey = s.email
                 },
                 onOpenImport = { showImportDialog = true },
+                onOpenSync = {
+                    webDavConfig = WebDavConfig.load(this@MainActivity)
+                    webDavStatus = ""
+                    webDavIsError = false
+                    showWebDavDialog = true
+                },
                 onOpenSettings = { showSettingsDialog = true },
                 onRefreshAccounts = { refreshAccountsStatus() },
                 onRefreshSingleQuota = { refreshSingleQuota(it) },
@@ -431,6 +453,7 @@ class MainActivity : ComponentActivity() {
                     if (idx >= 0 && target in accounts.indices) {
                         Collections.swap(accounts, idx, target)
                         saveAccounts()
+                        StoreService.saveOrderUpdatedAt()
                     }
                 }
             )
@@ -472,7 +495,10 @@ class MainActivity : ComponentActivity() {
                 onConfirm = { newName ->
                     val idx = accounts.indexOfFirst { it.email == acc.email }
                     if (idx >= 0) {
-                        accounts[idx] = acc.copy(name = newName.takeIf { it.isNotBlank() })
+                        accounts[idx] = acc.copy(
+                            name = newName.takeIf { it.isNotBlank() },
+                            updatedAt = System.currentTimeMillis() / 1000L
+                        )
                         saveAccounts()
                     }
                     renameTarget = null
@@ -528,7 +554,10 @@ class MainActivity : ComponentActivity() {
                         }
 
                         sessionPool.deleteProfileData(oldEmail)
-                        val updated = acc.copy(email = newEmail, secret = newSecret)
+                        val nowSec = System.currentTimeMillis() / 1000L
+                        StoreService.recordDeleted(oldEmail, nowSec)
+                        StoreService.clearDeleted(newEmail)
+                        val updated = acc.copy(email = newEmail, secret = newSecret, updatedAt = nowSec)
                         val idx = accounts.indexOfFirst { it.email == oldEmail }
                         if (idx >= 0) {
                             accounts[idx] = updated
@@ -582,12 +611,16 @@ class MainActivity : ComponentActivity() {
                         if (!lsJson.isNullOrBlank()) {
                             StoreService.saveLocalStorageJson(newEmail, lsJson)
                         }
+                        val nowSec = System.currentTimeMillis() / 1000L
+                        StoreService.clearDeleted(newEmail)
                         val newAcc = Account(
                             email = newEmail,
                             type = "cookie",
                             secret = impFile.absolutePath,
-                            lastUsed = System.currentTimeMillis() / 1000L,
-                            name = customName.takeIf { it.isNotBlank() }
+                            lastUsed = nowSec,
+                            updatedAt = nowSec,
+                            name = customName.takeIf { it.isNotBlank() },
+                            createdBy = WebDavConfig.load(this@MainActivity).effectiveDeviceName
                         )
                         accounts.add(newAcc)
                         saveAccounts()
@@ -633,6 +666,7 @@ class MainActivity : ComponentActivity() {
                     deleteTarget = null
                     if (activeSessionKey == acc.email) activeSessionKey = null
                     sessionPool.deleteProfileData(acc.email)
+                    StoreService.recordDeleted(acc.email)
                     accounts.removeAll { it.email == acc.email }
                     quotas.remove(acc.email)
                     loginStatusMap.remove(acc.email)
@@ -640,6 +674,167 @@ class MainActivity : ComponentActivity() {
                     QuotaService.saveCached(quotas.toMap())
                     statusMessage = "已删除 ${acc.displayName}"
                 }
+            )
+        }
+
+        if (showWebDavDialog) {
+            WebDavSyncDialog(
+                initialConfig = webDavConfig,
+                isWorking = webDavWorking,
+                statusText = webDavStatus,
+                isError = webDavIsError,
+                onSaveConfig = { next ->
+                    webDavConfig = next
+                    WebDavConfig.save(this@MainActivity, next)
+                    webDavIsError = false
+                    webDavStatus = "配置已保存在本机"
+                },
+                onTest = { cfg ->
+                    webDavWorking = true
+                    webDavIsError = false
+                    webDavStatus = "正在测试连接..."
+                    scope.launch {
+                        val res = WebDavSyncService.testConnection(cfg)
+                        webDavWorking = false
+                        res.onSuccess {
+                            webDavIsError = false
+                            webDavStatus = it
+                        }.onFailure {
+                            webDavIsError = true
+                            webDavStatus = it.message ?: "连接失败"
+                        }
+                    }
+                },
+                onPull = { cfg ->
+                    webDavWorking = true
+                    webDavIsError = false
+                    webDavStatus = "正在从 WebDAV 拉取..."
+                    scope.launch {
+                        val dlRes = WebDavSyncService.download(cfg)
+                        if (dlRes.isFailure) {
+                            webDavWorking = false
+                            webDavIsError = true
+                            webDavStatus = dlRes.exceptionOrNull()?.message ?: "下载失败"
+                            return@launch
+                        }
+                        val blob = dlRes.getOrNull()
+                        if (blob == null) {
+                            webDavWorking = false
+                            webDavIsError = true
+                            webDavStatus = "远端尚无同步文件（请先在一台设备上点「推送合并」）"
+                            return@launch
+                        }
+                        val mergeRes = runCatching {
+                            withContext(Dispatchers.IO) {
+                                val jsonBytes = MuseSyncCrypto.decrypt(blob, cfg.syncPassword)
+                                val remote = JSONObject(String(jsonBytes, Charsets.UTF_8))
+                                WebDavSyncService.mergeManifest(
+                                    remote = remote,
+                                    localAccounts = accounts.toList(),
+                                    localConfig = appConfig,
+                                    localQuotas = quotas.toMap(),
+                                    applyRemoteOrderIfUntracked = true
+                                )
+                            }
+                        }
+                        webDavWorking = false
+                        mergeRes.onSuccess { r ->
+                            for (em in r.changedEmails) {
+                                if (sessionPool.hasSession(em)) {
+                                    sessionPool.closeSession(em, persist = false)
+                                    if (activeSessionKey == em) activeSessionKey = null
+                                }
+                            }
+                            accounts.clear()
+                            accounts.addAll(r.accounts)
+                            appConfig = r.config
+                            keepAlive = r.config.keepAlive
+                            quotas.clear()
+                            quotas.putAll(r.quotas)
+                            poolTick++
+                            val updatedCfg = cfg.copy(lastSyncAt = r.lastSyncAt)
+                            webDavConfig = updatedCfg
+                            WebDavConfig.save(this@MainActivity, updatedCfg)
+                            webDavIsError = false
+                            webDavStatus = "拉取成功（${r.summary}）"
+                            statusMessage = "同步完成：${r.summary}"
+                        }.onFailure {
+                            webDavIsError = true
+                            webDavStatus = it.message ?: "拉取合并失败"
+                        }
+                    }
+                },
+                onPush = { cfg, forceOverwrite ->
+                    webDavWorking = true
+                    webDavIsError = false
+                    webDavStatus = if (forceOverwrite) "正在覆盖上传..." else "正在保存 Cookie 并合并上传..."
+                    sessionPool.persistAll()
+                    scope.launch {
+                        val pushRes = runCatching {
+                            var prefix = "首次上传成功："
+                            if (!forceOverwrite) {
+                                val dlRes = WebDavSyncService.download(cfg)
+                                val existingBlob = dlRes.getOrThrow()
+                                if (existingBlob != null) {
+                                    val r = withContext(Dispatchers.IO) {
+                                        val jsonBytes = MuseSyncCrypto.decrypt(existingBlob, cfg.syncPassword)
+                                        val remote = JSONObject(String(jsonBytes, Charsets.UTF_8))
+                                        WebDavSyncService.mergeManifest(
+                                            remote = remote,
+                                            localAccounts = accounts.toList(),
+                                            localConfig = appConfig,
+                                            localQuotas = quotas.toMap()
+                                        )
+                                    }
+                                    for (em in r.changedEmails) {
+                                        if (sessionPool.hasSession(em)) {
+                                            sessionPool.closeSession(em, persist = false)
+                                            if (activeSessionKey == em) activeSessionKey = null
+                                        }
+                                    }
+                                    accounts.clear()
+                                    accounts.addAll(r.accounts)
+                                    appConfig = r.config
+                                    keepAlive = r.config.keepAlive
+                                    quotas.clear()
+                                    quotas.putAll(r.quotas)
+                                    poolTick++
+                                    prefix = "合并（${r.summary}）并"
+                                }
+                            } else {
+                                prefix = "覆盖上传成功："
+                            }
+                            val (encrypted, count, exportedAt) = withContext(Dispatchers.IO) {
+                                val manifest = WebDavSyncService.buildManifest(
+                                    accounts = accounts.toList(),
+                                    config = appConfig,
+                                    quotas = quotas.toMap(),
+                                    deviceName = cfg.effectiveDeviceName,
+                                    bumpOrder = forceOverwrite
+                                )
+                                val raw = manifest.toString().toByteArray(Charsets.UTF_8)
+                                val enc = MuseSyncCrypto.encrypt(raw, cfg.syncPassword)
+                                Triple(enc, manifest.optJSONArray("accounts")?.length() ?: 0, manifest.optLong("exportedAt", System.currentTimeMillis() / 1000L))
+                            }
+                            WebDavSyncService.upload(cfg, encrypted).getOrThrow()
+                            val kb = String.format(java.util.Locale.US, "%.1f KB", encrypted.size / 1024.0)
+                            Pair("${prefix}已上传 $count 个账号（$kb）", exportedAt)
+                        }
+                        webDavWorking = false
+                        pushRes.onSuccess { (msg, ts) ->
+                            val updatedCfg = cfg.copy(lastSyncAt = ts)
+                            webDavConfig = updatedCfg
+                            WebDavConfig.save(this@MainActivity, updatedCfg)
+                            webDavIsError = false
+                            webDavStatus = msg
+                            statusMessage = msg
+                        }.onFailure {
+                            webDavIsError = true
+                            webDavStatus = it.message ?: "上传失败"
+                        }
+                    }
+                },
+                onDismiss = { showWebDavDialog = false }
             )
         }
 
@@ -652,7 +847,8 @@ class MainActivity : ComponentActivity() {
                 onKeepAliveChange = { next ->
                     keepAlive = next
                     sessionPool.keepAlive = next
-                    StoreService.saveConfig(AppConfig(keepAlive = next))
+                    appConfig = appConfig.copy(keepAlive = next)
+                    StoreService.saveConfig(appConfig)
                 },
                 onRefreshAllQuotas = { refreshAllQuotas() },
                 onOpenLogs = {

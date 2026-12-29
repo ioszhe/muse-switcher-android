@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
@@ -92,6 +93,7 @@ fun AccountListScreen(
     onOpenAccount: (Account) -> Unit,
     onOpenBlank: () -> Unit,
     onOpenImport: () -> Unit,
+    onOpenSync: () -> Unit,
     onOpenSettings: () -> Unit,
     onRefreshAccounts: () -> Unit,
     onRefreshSingleQuota: (Account) -> Unit,
@@ -191,6 +193,13 @@ fun AccountListScreen(
                         Icon(
                             Icons.Rounded.Refresh,
                             contentDescription = "刷新账号状态",
+                            tint = MuseColors.AccentBlue
+                        )
+                    }
+                    IconButton(onClick = onOpenSync) {
+                        Icon(
+                            Icons.Rounded.CloudSync,
+                            contentDescription = "WebDAV 同步",
                             tint = MuseColors.AccentBlue
                         )
                     }
@@ -437,6 +446,16 @@ private fun AccountCard(
                                 fontSize = 10.sp,
                                 color = MuseColors.TextMuted,
                                 maxLines = 1
+                            )
+                        }
+
+                        if (!account.createdBy.isNullOrBlank()) {
+                            Text(
+                                "· ${account.createdBy}",
+                                fontSize = 10.sp,
+                                color = MuseColors.TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }

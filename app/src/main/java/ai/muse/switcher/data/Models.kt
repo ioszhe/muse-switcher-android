@@ -6,7 +6,12 @@ data class Account(
     val secret: String = "",
     val profileId: String = "",
     val lastUsed: Long = 0L,
+    val updatedAt: Long = 0L,
     val name: String? = null,
+    val createdBy: String? = null,
+    val site: String = "",
+    val homeUrl: String = "",
+    val googleApps: List<String> = emptyList(),
     val password: String? = null,
     val clientId: String? = null,
     val refreshToken: String? = null
@@ -16,7 +21,8 @@ data class Account(
 }
 
 data class AppConfig(
-    val keepAlive: Int = 2
+    val keepAlive: Int = 2,
+    val cookieDomains: List<String> = listOf("muse.ai", "meta.com")
 )
 
 data class QuotaInfo(
@@ -27,6 +33,7 @@ data class QuotaInfo(
     val detail: String = "",
     val extra: String = "",
     val status: String = "",
+    val source: String = "",
     val ts: Long = 0L,
     val error: String? = null
 ) {
