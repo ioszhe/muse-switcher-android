@@ -80,7 +80,7 @@ jobs:
           if [[ "$TAG" == v* ]]; then
             APK="muse-switcher-android-${TAG}.apk"
           else
-            APK="muse-switcher-android-v2.0.13.apk"
+            APK="muse-switcher-android-v2.0.14.apk"
           fi
           cp app/build/outputs/apk/release/app-release.apk "dist/${APK}"
           echo "APK_NAME=${APK}" >> "$GITHUB_ENV"
@@ -103,6 +103,7 @@ jobs:
           cat <<EOF > /tmp/release-notes.md
           ## 更新内容 (${TAG})
 
+          - **保存上次筛选与分组 Tab 状态**：重启后自动恢复上次选中的来源筛选、一级分组（Muse/Google/Mail）及 Google 二级细分（Gemini/AGY/未细分）
           - **账号列表显示周限额重置时间**：自动解析周限额重置日期，显示格式为 \`90% used(1月3日)\`（保留剩余 tokens 信息）
           - **关闭内置页时自动更新额度**：返回列表或关闭会话时先持久化最新 Cookie，再静默刷新该账号额度
           - **Android 布局优化**：有备注名时将「凭证至 MM-dd」移到邮箱后方，释放额度行空间

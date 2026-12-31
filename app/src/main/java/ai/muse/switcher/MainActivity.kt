@@ -309,10 +309,25 @@ class MainActivity : ComponentActivity() {
 
         var keepAlive by remember { mutableIntStateOf(initialConfig.keepAlive) }
         var appConfig by remember { mutableStateOf(initialConfig) }
+        val uiPrefs = remember {
+            getSharedPreferences("muse_ui_state", Context.MODE_PRIVATE)
+        }
         var searchQuery by remember { mutableStateOf("") }
-        var selectedGroup by remember { mutableStateOf<AccountSite?>(null) }
-        var selectedGoogleSub by remember { mutableStateOf(GoogleSubFilter.ALL) }
-        var selectedSource by remember { mutableStateOf<String?>(null) }
+        var selectedGroup by remember {
+            mutableStateOf(
+                uiPrefs.getString("group", null)?.takeIf { it.isNotBlank() }?.let { AccountSite.parse(it) }
+            )
+        }
+        var selectedGoogleSub by remember {
+            mutableStateOf(
+                runCatching {
+                    GoogleSubFilter.valueOf(uiPrefs.getString("google_sub", GoogleSubFilter.ALL.name) ?: GoogleSubFilter.ALL.name)
+                }.getOrDefault(GoogleSubFilter.ALL)
+            )
+        }
+        var selectedSource by remember {
+            mutableStateOf(uiPrefs.getString("source", null)?.takeIf { it.isNotBlank() })
+        }
         var activeSessionKey by remember { mutableStateOf<String?>(null) }
         var isRefreshingQuotas by remember { mutableStateOf(false) }
 
@@ -720,9 +735,10 @@ class MainActivity : ComponentActivity() {
                 if (cur != null && sourceOptions.any { it.key == cur }) cur else null
             }
 
-            LaunchedEffect(selectedSource, effectiveSource) {
-                if (selectedSource != null && effectiveSource == null) {
+            LaunchedEffect(selectedSource, effectiveSource, accounts.size) {
+                if (accounts.isNotEmpty() && selectedSource != null && effectiveSource == null) {
                     selectedSource = null
+                    uiPrefs.edit().remove("source").apply()
                 }
             }
 
@@ -773,10 +789,24 @@ class MainActivity : ComponentActivity() {
                 },
                 onSelectGroup = { next ->
                     selectedGroup = next
-                    if (next != AccountSite.GOOGLE) selectedGoogleSub = GoogleSubFilter.ALL
+                    val editor = uiPrefs.edit()
+                    if (next != null) editor.putString("group", next.raw) else editor.remove("group")
+                    if (next != AccountSite.GOOGLE) {
+                        selectedGoogleSub = GoogleSubFilter.ALL
+                        editor.putString("google_sub", GoogleSubFilter.ALL.name)
+                    }
+                    editor.apply()
                 },
-                onSelectGoogleSub = { selectedGoogleSub = it },
-                onSelectSource = { selectedSource = it },
+                onSelectGoogleSub = { next ->
+                    selectedGoogleSub = next
+                    uiPrefs.edit().putString("google_sub", next.name).apply()
+                },
+                onSelectSource = { next ->
+                    selectedSource = next
+                    val editor = uiPrefs.edit()
+                    if (!next.isNullOrBlank()) editor.putString("source", next) else editor.remove("source")
+                    editor.apply()
+                },
                 onSearchChange = { searchQuery = it },
                 onOpenAccount = { acc ->
                     val s = sessionPool.openAccount(acc)
