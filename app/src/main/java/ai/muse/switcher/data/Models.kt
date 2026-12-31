@@ -75,8 +75,43 @@ data class QuotaInfo(
         return null
     }
 
+    fun weeklyResetLabel(): String? {
+        val raw = detail.trim()
+        if (raw.isEmpty()) return null
+        val lines = raw.split('\n').map { it.trim() }
+        val weeklyLines = lines.filter {
+            it.contains("weekly", ignoreCase = true) || it.contains("每周")
+        }
+        val target = when {
+            weeklyLines.isNotEmpty() -> weeklyLines.joinToString(" ")
+            raw.contains("当前用量") || raw.contains("当前已用") -> return null
+            else -> raw
+        }
+        val en = EN_RESET_REGEX.find(target)
+        if (en != null) {
+            val m = MONTH_MAP[en.groupValues[1].lowercase()]
+            val d = en.groupValues[2].toIntOrNull()
+            if (m != null && d != null && d in 1..31) {
+                return "${m}月${d}日"
+            }
+        }
+        val zh = ZH_RESET_REGEX.find(target)
+        if (zh != null) {
+            val m = zh.groupValues[1].toIntOrNull()
+            val d = zh.groupValues[2].toIntOrNull()
+            if (m != null && m in 1..12 && d != null && d in 1..31) {
+                return "${m}月${d}日"
+            }
+        }
+        return null
+    }
+
     fun listDisplayText(): String {
-        val base = text.trim()
+        var base = text.trim()
+        val reset = weeklyResetLabel()
+        if (base.isNotEmpty() && !reset.isNullOrEmpty() && !base.contains(reset)) {
+            base = "$base($reset)"
+        }
         val rem = remainingTokensLabel()
         return if (!rem.isNullOrEmpty()) {
             if (base.isEmpty()) rem else "$base · $rem"
@@ -88,6 +123,17 @@ data class QuotaInfo(
     companion object {
         private val TOKENS_LEFT_REGEX = Regex("\\(([\\d.,]+\\s*[KMBT]?)\\s*tokens?\\s*left\\)", RegexOption.IGNORE_CASE)
         private val FALLBACK_LEFT_REGEX = Regex("\\(([^)]*left[^)]*)\\)", RegexOption.IGNORE_CASE)
+        private val EN_RESET_REGEX = Regex(
+            "resets?(?:\\s+on)?\\s+(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\s+(\\d{1,2})\\b",
+            RegexOption.IGNORE_CASE
+        )
+        private val ZH_RESET_REGEX = Regex("(\\d{1,2})月(\\d{1,2})日")
+        private val MONTH_MAP = mapOf(
+            "jan" to 1, "january" to 1, "feb" to 2, "february" to 2, "mar" to 3, "march" to 3,
+            "apr" to 4, "april" to 4, "may" to 5, "jun" to 6, "june" to 6,
+            "jul" to 7, "july" to 7, "aug" to 8, "august" to 8, "sep" to 9, "sept" to 9, "september" to 9,
+            "oct" to 10, "october" to 10, "nov" to 11, "november" to 11, "dec" to 12, "december" to 12
+        )
     }
 }
 

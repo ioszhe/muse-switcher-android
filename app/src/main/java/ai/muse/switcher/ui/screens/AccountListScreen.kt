@@ -734,20 +734,38 @@ private fun AccountCard(
                         }
                     }
 
-                    if (!account.name.isNullOrBlank() && account.name != account.email) {
-                        Text(
-                            account.email,
-                            fontSize = 11.sp,
-                            color = MuseColors.TextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    val hasSubEmail = !account.name.isNullOrBlank() && account.name != account.email
+                    val showExpiry = isMuse && !item.deviceExpiryText.isNullOrBlank()
+                    val showExpiryInEmailRow = showExpiry && hasSubEmail
+                    if (hasSubEmail) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                account.email,
+                                fontSize = 11.sp,
+                                color = MuseColors.TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (showExpiryInEmailRow) {
+                                Text(
+                                    "· 凭证至 ${item.deviceExpiryText}",
+                                    fontSize = 10.sp,
+                                    color = MuseColors.TextMuted,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
 
                     val showMuseQuota = isMuse
                     val showGoogleQuota = isGoogle && quota != null && quota.ok
-                    val showExpiry = isMuse && !item.deviceExpiryText.isNullOrBlank()
-                    if (showMuseQuota || showGoogleQuota || showExpiry) {
+                    val showExpiryInQuotaRow = showExpiry && !showExpiryInEmailRow
+                    if (showMuseQuota || showGoogleQuota || showExpiryInQuotaRow) {
                         Spacer(Modifier.height(3.dp))
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -792,7 +810,7 @@ private fun AccountCard(
                                 )
                             }
 
-                            if (showExpiry) {
+                            if (showExpiryInQuotaRow) {
                                 Text(
                                     "凭证至 ${item.deviceExpiryText}",
                                     fontSize = 10.sp,

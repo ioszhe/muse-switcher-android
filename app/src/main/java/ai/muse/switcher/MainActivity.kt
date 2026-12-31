@@ -544,6 +544,17 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        fun refreshSingleQuotaSilently(account: Account) {
+            if (account.type != "cookie" || StoreService.effectiveSite(account) != "muse") return
+            scope.launch {
+                val res = QuotaService.fetchQuota(AppPaths.ensureRuntimeCookie(account))
+                if (res.ok) {
+                    quotas[account.email] = res
+                    QuotaService.saveCached(quotas.toMap())
+                }
+            }
+        }
+
         fun refreshAccountsStatus() {
             sessionPool.persistAll()
             val reloaded = StoreService.loadAccounts()
@@ -572,7 +583,11 @@ class MainActivity : ComponentActivity() {
         // 返回键层级：弹窗 -> WebView 后退 -> 账号列表
         BackHandler(enabled = currentSession != null && popupStack.isEmpty()) {
             if (currentSession?.goBack() != true) {
+                val leavingAccount = currentSession?.let { s -> accounts.firstOrNull { it.email == s.email } }
+                currentSession?.autoPersist()
                 activeSessionKey = null
+                poolTick++
+                if (leavingAccount != null) refreshSingleQuotaSilently(leavingAccount)
             }
         }
 
@@ -596,6 +611,7 @@ class MainActivity : ComponentActivity() {
                     currentSession.autoPersist()
                     activeSessionKey = null
                     poolTick++
+                    if (currentAccount != null) refreshSingleQuotaSilently(currentAccount)
                 },
                 onCopyUrl = { url -> copyToClipboard(url) },
                 onResetAccount = {
@@ -628,6 +644,10 @@ class MainActivity : ComponentActivity() {
                 onCloseSession = {
                     sessionPool.closeSession(currentSession.email, persist = !currentSession.isBlank)
                     activeSessionKey = null
+                    poolTick++
+                    if (currentAccount != null && !currentSession.isBlank) {
+                        refreshSingleQuotaSilently(currentAccount)
+                    }
                 }
             )
         } else {
