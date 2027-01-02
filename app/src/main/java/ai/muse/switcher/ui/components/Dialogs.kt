@@ -610,7 +610,6 @@ fun BlankProxyDialog(
     var proxy by remember { mutableStateOf(initialProxy) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MuseColors.Surface,
         title = {
             Text("空白页代理设置", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         },
@@ -619,7 +618,7 @@ fun BlankProxyDialog(
                 Text(
                     "Android 端 WebView 代理为应用级全局切换，仅支持无鉴权 http / https / socks5（留空跟随手机网络）。",
                     fontSize = 12.sp,
-                    color = MuseColors.TextSecondary
+                    color = MuseColors.TextMuted
                 )
                 OutlinedTextField(
                     value = proxy,
