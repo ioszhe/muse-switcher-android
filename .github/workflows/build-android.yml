@@ -80,7 +80,7 @@ jobs:
           if [[ "$TAG" == v* ]]; then
             APK="muse-switcher-android-${TAG}.apk"
           else
-            APK="muse-switcher-android-v2.0.16.apk"
+            APK="muse-switcher-android-v2.0.17.apk"
           fi
           cp app/build/outputs/apk/release/app-release.apk "dist/${APK}"
           echo "APK_NAME=${APK}" >> "$GITHUB_ENV"
@@ -103,9 +103,9 @@ jobs:
           cat <<EOF > /tmp/release-notes.md
           ## 更新内容 (${TAG})
 
-          - **代理支持随账号 WebDAV 同步**：账号元数据新增「代理」字段（\`http/https/socks5\`），与 Mac 端互通同步；Android 打开账号时通过 \`ProxyController\` 自动切换应用级代理（兼容旧版无 \`proxy\` 字段同步包不清空本地设置）
-          - **账号卡片视觉优化**：额度重置日期与倒计时（\`今天\` / \`剩N天\` / \`待刷新\`）移到第二行，\`used\` 统一中文化为「已用」，卡片背景新增按已用比例填充的进度条
-          - **账号排序**：新增「手动排序 / 剩余额度优先 / 额度刷新优先 / 最近使用」切换（重启记忆）
+          - **忽略 Mac 本地槽位代理地址**：自动识别并跳过从 Mac 同步的 \`127.0.0.1/localhost:27891..28200\` 地址（避免同步后手机端断网），并提示带 \`user:pass@\` 鉴权代理暂不支持
+          - **空白页与内置页代理设置**：内置页右上角菜单新增「代理设置」，空白页与正式账号均支持随时修改/清空并即时生效刷新；空白页转正式账号自动保留代理
+          - **快捷站点**：内置页快捷菜单新增 \`IP 检测\`（\`https://ip.net.coffee/ip/\`）
           - **版本对齐至 v${VER}**（Mac / Android）
 
           ### 安装说明

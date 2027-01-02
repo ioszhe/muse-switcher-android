@@ -11,8 +11,8 @@ android {
         applicationId = "ai.muse.switcher"
         minSdk = 26
         targetSdk = 34
-        versionCode = 216
-        versionName = "2.0.16"
+        versionCode = 217
+        versionName = "2.0.17"
 
         vectorDrawables {
             useSupportLibrary = true

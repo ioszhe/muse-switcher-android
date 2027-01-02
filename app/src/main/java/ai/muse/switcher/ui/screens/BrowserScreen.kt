@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -68,6 +69,7 @@ fun BrowserScreen(
     onExportCookie: () -> Unit,
     onPromoteBlank: () -> Unit = {},
     onChangeEmail: () -> Unit = {},
+    onConfigureProxy: (() -> Unit)? = null,
     onCloseSession: () -> Unit
 ) {
     var urlInput by remember(session.sessionId) { mutableStateOf(session.currentUrl) }
@@ -212,6 +214,13 @@ fun BrowserScreen(
                                     text = { Text("清空重登") },
                                     leadingIcon = { Icon(Icons.Rounded.RestartAlt, null) },
                                     onClick = { menuExpanded = false; onResetAccount() }
+                                )
+                            }
+                            if (onConfigureProxy != null) {
+                                DropdownMenuItem(
+                                    text = { Text("代理设置") },
+                                    leadingIcon = { Icon(Icons.Rounded.Settings, null) },
+                                    onClick = { menuExpanded = false; onConfigureProxy() }
                                 )
                             }
                             DropdownMenuItem(

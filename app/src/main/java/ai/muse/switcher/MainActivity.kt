@@ -52,6 +52,7 @@ import ai.muse.switcher.session.IsolatedSession
 import ai.muse.switcher.session.PopupSession
 import ai.muse.switcher.session.SessionPool
 import ai.muse.switcher.ui.components.AccountMetaDialog
+import ai.muse.switcher.ui.components.BlankProxyDialog
 import ai.muse.switcher.ui.components.ChangeEmailDialog
 import ai.muse.switcher.ui.components.ConfirmActionDialog
 import ai.muse.switcher.ui.components.ImportDialog
@@ -301,17 +302,51 @@ class MainActivity : ComponentActivity() {
         return "${pkg.packageName} (${pkg.versionName ?: pkg.versionCode})"
     }
 
+    private fun extractDesktopSidecarLoopback(normalizedUrl: String): String? {
+        return runCatching {
+            val uri = java.net.URI(normalizedUrl)
+            val host = uri.host?.lowercase() ?: return null
+            val port = uri.port
+            if ((host == "127.0.0.1" || host == "localhost") && port in 27891..28200) {
+                "$host:$port"
+            } else {
+                null
+            }
+        }.getOrNull()
+    }
+
     private fun applyWebViewProxy(rawProxy: String) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) return
         val trimmed = rawProxy.trim()
         runCatching {
             if (trimmed.isEmpty()) {
                 ProxyController.getInstance().clearProxyOverride({ it.run() }, {})
-            } else {
-                val normalized = if (trimmed.contains("://")) trimmed else "http://$trimmed"
-                val cfg = ProxyConfig.Builder().addProxyRule(normalized).build()
-                ProxyController.getInstance().setProxyOverride(cfg, { it.run() }, {})
+                return
             }
+            val normalized = if (trimmed.contains("://")) trimmed else "http://$trimmed"
+            val macLoopback = extractDesktopSidecarLoopback(normalized)
+            if (macLoopback != null) {
+                ProxyController.getInstance().clearProxyOverride({ it.run() }, {})
+                AppPaths.log("applyWebViewProxy skipped Mac sidecar loopback '$macLoopback'")
+                Toast.makeText(
+                    this,
+                    "已忽略 Mac 本地节点 $macLoopback（手机端不可直连），当前走手机网络",
+                    Toast.LENGTH_LONG
+                ).show()
+                return
+            }
+            val userInfo = runCatching { java.net.URI(normalized).userInfo }.getOrNull()
+            if (!userInfo.isNullOrBlank()) {
+                ProxyController.getInstance().clearProxyOverride({ it.run() }, {})
+                Toast.makeText(
+                    this,
+                    "Android WebView 不支持带账号密码的代理，已改为跟随手机网络",
+                    Toast.LENGTH_LONG
+                ).show()
+                return
+            }
+            val cfg = ProxyConfig.Builder().addProxyRule(normalized).build()
+            ProxyController.getInstance().setProxyOverride(cfg, { it.run() }, {})
         }.onFailure { err ->
             AppPaths.log("applyWebViewProxy failed for '$trimmed': ${err.message}")
             Toast.makeText(this, "代理设置未生效：${err.message}", Toast.LENGTH_SHORT).show()
@@ -372,6 +407,8 @@ class MainActivity : ComponentActivity() {
         var renameTarget by remember { mutableStateOf<Account?>(null) }
         var changeEmailTarget by remember { mutableStateOf<Account?>(null) }
         var promoteTargetSession by remember { mutableStateOf<IsolatedSession?>(null) }
+        var blankProxyTarget by remember { mutableStateOf<IsolatedSession?>(null) }
+        val blankProxyMap = remember { mutableStateMapOf<String, String>() }
         var resetTarget by remember { mutableStateOf<Account?>(null) }
         var deleteTarget by remember { mutableStateOf<Account?>(null) }
         var exportTarget by remember { mutableStateOf<Account?>(null) }
@@ -637,14 +674,13 @@ class MainActivity : ComponentActivity() {
         if (currentSession != null) {
             val currentAccount = accounts.firstOrNull { it.email == currentSession.email }
             val currentSite = currentAccount?.let { AccountSite.parse(StoreService.effectiveSite(it)) }
-            val quickOpenItems = if (currentSite == AccountSite.GOOGLE) {
-                listOf(
-                    "Gemini" to "https://gemini.google.com/app",
-                    "AGY" to "https://antigravity.google.com/",
-                    "Gmail" to "https://mail.google.com/"
-                )
-            } else {
-                emptyList()
+            val quickOpenItems = buildList {
+                if (currentSite == AccountSite.GOOGLE) {
+                    add("Gemini" to "https://gemini.google.com/app")
+                    add("AGY" to "https://antigravity.google.com/")
+                    add("Gmail" to "https://mail.google.com/")
+                }
+                add("IP 检测" to "https://ip.net.coffee/ip/")
             }
             BrowserScreen(
                 session = currentSession,
@@ -684,7 +720,15 @@ class MainActivity : ComponentActivity() {
                         changeEmailTarget = currentAccount
                     }
                 },
+                onConfigureProxy = {
+                    if (currentSession.isBlank) {
+                        blankProxyTarget = currentSession
+                    } else if (currentAccount != null) {
+                        metaTarget = currentAccount
+                    }
+                },
                 onCloseSession = {
+                    if (currentSession.isBlank) blankProxyMap.remove(currentSession.email)
                     sessionPool.closeSession(currentSession.email, persist = !currentSession.isBlank)
                     activeSessionKey = null
                     poolTick++
@@ -974,9 +1018,34 @@ class MainActivity : ComponentActivity() {
                         )
                         saveAccounts()
                         poolTick++
+                        if (activeSessionKey == acc.email) {
+                            applyWebViewProxy(newProxy.trim())
+                            sessionPool.getSession(acc.email)?.reload()
+                        }
                         statusMessage = "已更新「${acc.displayName}」设置"
                     }
                     metaTarget = null
+                }
+            )
+        }
+
+        blankProxyTarget?.let { blankSession ->
+            BlankProxyDialog(
+                initialProxy = blankProxyMap[blankSession.email].orEmpty(),
+                onDismiss = { blankProxyTarget = null },
+                onConfirm = { newProxy ->
+                    val cleaned = newProxy.trim()
+                    if (cleaned.isEmpty()) {
+                        blankProxyMap.remove(blankSession.email)
+                    } else {
+                        blankProxyMap[blankSession.email] = cleaned
+                    }
+                    if (activeSessionKey == blankSession.email) {
+                        applyWebViewProxy(cleaned)
+                        blankSession.reload()
+                    }
+                    statusMessage = if (cleaned.isEmpty()) "空白页已切回手机网络" else "已应用空白页代理：$cleaned"
+                    blankProxyTarget = null
                 }
             )
         }
@@ -1107,6 +1176,7 @@ class MainActivity : ComponentActivity() {
                         }
                         val nowSec = System.currentTimeMillis() / 1000L
                         StoreService.clearDeleted(newEmail)
+                        val carriedProxy = blankProxyMap.remove(blankSession.email).orEmpty()
                         val newAcc = Account(
                             email = newEmail,
                             type = "cookie",
@@ -1114,7 +1184,8 @@ class MainActivity : ComponentActivity() {
                             lastUsed = nowSec,
                             updatedAt = nowSec,
                             name = customName.takeIf { it.isNotBlank() },
-                            createdBy = WebDavConfig.load(this@MainActivity).effectiveDeviceName
+                            createdBy = WebDavConfig.load(this@MainActivity).effectiveDeviceName,
+                            proxy = carriedProxy
                         )
                         accounts.add(newAcc)
                         saveAccounts()

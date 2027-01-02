@@ -109,7 +109,6 @@ fun ImportDialog(
         }
     )
 }
-
 @Composable
 fun RenameDialog(
     email: String,
@@ -145,7 +144,6 @@ fun RenameDialog(
         }
     )
 }
-
 @Composable
 fun PromoteBlankDialog(
     existingEmails: Set<String>,
@@ -215,7 +213,6 @@ fun PromoteBlankDialog(
         }
     )
 }
-
 @Composable
 fun ChangeEmailDialog(
     currentEmail: String,
@@ -277,7 +274,6 @@ fun ChangeEmailDialog(
         }
     )
 }
-
 @Composable
 fun ConfirmActionDialog(
     title: String,
@@ -310,7 +306,6 @@ fun ConfirmActionDialog(
         }
     )
 }
-
 @Composable
 fun SettingsDialog(
     keepAlive: Int,
@@ -596,6 +591,57 @@ fun AccountMetaDialog(
                 }
             ) {
                 Text("保存")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        }
+    )
+}
+
+@Composable
+fun BlankProxyDialog(
+    initialProxy: String,
+    onDismiss: () -> Unit,
+    onConfirm: (proxy: String) -> Unit
+) {
+    var proxy by remember { mutableStateOf(initialProxy) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MuseColors.Surface,
+        title = {
+            Text("空白页代理设置", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Android 端 WebView 代理为应用级全局切换，仅支持无鉴权 http / https / socks5（留空跟随手机网络）。",
+                    fontSize = 12.sp,
+                    color = MuseColors.TextSecondary
+                )
+                OutlinedTextField(
+                    value = proxy,
+                    onValueChange = { proxy = it },
+                    label = { Text("代理地址（可选）", fontSize = 12.sp) },
+                    placeholder = { Text("http://127.0.0.1:7890 或 socks5://...", fontSize = 12.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (proxy.isNotBlank()) {
+                    TextButton(
+                        onClick = { proxy = "" },
+                        modifier = Modifier.align(Alignment.End)
+                    ) {
+                        Text("清空（跟随手机网络）", color = MuseColors.StatusRed, fontSize = 12.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onConfirm(proxy.trim().take(300)) }) {
+                Text("应用")
             }
         },
         dismissButton = {
