@@ -50,7 +50,6 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
-import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 class PopupSession(
@@ -125,7 +124,7 @@ class SessionTab(
     val id: String = UUID.randomUUID().toString(),
     val webView: WebView,
     isNewTabPage: Boolean = false,
-    initialTitle: String = "新标签页"
+    private val initialTitle: String = "新标签页"
 ) {
     var isNewTabPage by mutableStateOf(isNewTabPage)
     var title by mutableStateOf(initialTitle)
