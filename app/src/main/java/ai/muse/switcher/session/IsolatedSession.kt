@@ -32,6 +32,7 @@ import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.webkit.Profile
@@ -48,6 +49,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.UUID
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -117,6 +119,34 @@ fun normalizeUrl(input: String): String? {
     val scheme = uri.scheme?.lowercase(Locale.US)
     if (scheme != "http" && scheme != "https") return null
     return withScheme
+}
+
+class SessionTab(
+    val id: String = UUID.randomUUID().toString(),
+    val webView: WebView,
+    isNewTabPage: Boolean = false,
+    initialTitle: String = "新标签页"
+) {
+    var isNewTabPage by mutableStateOf(isNewTabPage)
+    var title by mutableStateOf(initialTitle)
+    var currentUrl by mutableStateOf("")
+    var canGoBack by mutableStateOf(false)
+    var canGoForward by mutableStateOf(false)
+    var isLoading by mutableStateOf(false)
+    var progress by mutableIntStateOf(0)
+
+    val displayTitle: String
+        get() {
+            if (isNewTabPage) return "新标签页"
+            val t = title.trim()
+            if (t.isNotEmpty() && !t.equals("about:blank", ignoreCase = true)) return t
+            val u = currentUrl.trim()
+            if (u.isNotEmpty()) {
+                val host = runCatching { Uri.parse(u).host.orEmpty() }.getOrDefault("")
+                if (host.isNotEmpty()) return host
+            }
+            return initialTitle.ifBlank { "标签页" }
+        }
 }
 
 /**
@@ -364,7 +394,100 @@ class IsolatedSession(
     var progress by mutableIntStateOf(0)
         private set
 
-    val webView: WebView = createConfiguredWebView(isPopup = false)
+    private val primaryTab: SessionTab = SessionTab(
+        webView = createConfiguredWebView(isPopup = false),
+        isNewTabPage = isBlank,
+        initialTitle = if (isBlank) "新标签页" else when (site) {
+            "muse" -> "Muse"
+            "google" -> "Google"
+            "mail" -> "邮箱"
+            else -> "标签页"
+        }
+    )
+
+    val tabs = mutableStateListOf<SessionTab>().apply { add(primaryTab) }
+
+    var activeTabId by mutableStateOf(primaryTab.id)
+        private set
+
+    val activeTab: SessionTab
+        get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.firstOrNull() ?: primaryTab
+
+    val webView: WebView
+        get() = activeTab.webView
+
+    private fun syncActiveTabState() {
+        val t = activeTab
+        currentUrl = if (t.isNewTabPage) "" else t.currentUrl
+        canGoBack = !t.isNewTabPage && t.canGoBack
+        canGoForward = !t.isNewTabPage && t.canGoForward
+        isLoading = !t.isNewTabPage && t.isLoading
+        progress = if (t.isNewTabPage) 0 else t.progress
+    }
+
+    private fun tabForWebView(view: WebView?): SessionTab? {
+        if (view == null) return null
+        return tabs.firstOrNull { it.webView === view }
+    }
+
+    fun newTab(url: String? = null): SessionTab {
+        val target = url?.trim().orEmpty()
+        val tab = SessionTab(
+            webView = createConfiguredWebView(isPopup = false),
+            isNewTabPage = target.isEmpty(),
+            initialTitle = if (target.isEmpty()) "新标签页" else "加载中"
+        )
+        tabs.add(tab)
+        activeTabId = tab.id
+        if (target.isNotEmpty()) {
+            navigate(target)
+        } else {
+            syncActiveTabState()
+        }
+        AppPaths.log("$email: newTab id=${tab.id.take(8)} total=${tabs.size} url=$target")
+        return tab
+    }
+
+    fun selectTab(tabId: String) {
+        if (tabs.any { it.id == tabId }) {
+            activeTabId = tabId
+            syncActiveTabState()
+        }
+    }
+
+    fun closeTab(tabId: String) {
+        val idx = tabs.indexOfFirst { it.id == tabId }
+        if (idx < 0) return
+        val tab = tabs[idx]
+        if (tabs.size == 1) {
+            tab.isNewTabPage = true
+            tab.title = "新标签页"
+            tab.currentUrl = ""
+            tab.canGoBack = false
+            tab.canGoForward = false
+            tab.isLoading = false
+            tab.progress = 0
+            runCatching {
+                tab.webView.stopLoading()
+                tab.webView.loadUrl(BLANK_URL)
+            }
+            syncActiveTabState()
+            return
+        }
+        val wasActive = (tab.id == activeTabId)
+        tabs.removeAt(idx)
+        runCatching {
+            tab.webView.removeJavascriptInterface(DOWNLOAD_BRIDGE_NAME)
+            (tab.webView.parent as? ViewGroup)?.removeView(tab.webView)
+            tab.webView.stopLoading()
+            tab.webView.destroy()
+        }
+        if (wasActive) {
+            val nextIdx = idx.coerceAtMost(tabs.lastIndex)
+            activeTabId = tabs[nextIdx].id
+        }
+        syncActiveTabState()
+    }
 
     private val loginCheckRunnable = Runnable { performLoginCheck() }
 
@@ -681,8 +804,9 @@ class IsolatedSession(
         started = true
 
         if (isBlank) {
-            currentUrl = BLANK_URL
-            webView.loadUrl(BLANK_URL)
+            activeTab.isNewTabPage = true
+            activeTab.currentUrl = ""
+            syncActiveTabState()
             return
         }
 
@@ -796,8 +920,9 @@ class IsolatedSession(
         } else if (isMuse) {
             loadMuse()
         } else {
-            currentUrl = BLANK_URL
-            webView.loadUrl(BLANK_URL)
+            activeTab.isNewTabPage = true
+            activeTab.currentUrl = ""
+            syncActiveTabState()
         }
     }
 
@@ -971,34 +1096,41 @@ class IsolatedSession(
             onError("无效地址: $input")
             return false
         }
-        currentUrl = normalized
-        AppPaths.log("$email: navigate $normalized")
-        webView.loadUrl(normalized)
+        val tab = activeTab
+        tab.isNewTabPage = false
+        tab.currentUrl = normalized
+        syncActiveTabState()
+        AppPaths.log("$email: navigate $normalized (tab=${tab.id.take(8)})")
+        tab.webView.loadUrl(normalized)
         return true
     }
 
     fun reload() {
         if (disposed) return
-        if (!webView.url.isNullOrBlank()) {
-            webView.reload()
-        } else if (currentUrl.isNotBlank()) {
-            navigate(currentUrl)
+        val tab = activeTab
+        if (tab.isNewTabPage) return
+        if (!tab.webView.url.isNullOrBlank() && tab.webView.url != BLANK_URL) {
+            tab.webView.reload()
+        } else if (tab.currentUrl.isNotBlank()) {
+            navigate(tab.currentUrl)
         } else if (!isBlank) {
             loadMuse()
         }
     }
 
     fun goBack(): Boolean {
-        if (!disposed && webView.canGoBack()) {
-            webView.goBack()
+        val tab = activeTab
+        if (!disposed && !tab.isNewTabPage && tab.webView.canGoBack()) {
+            tab.webView.goBack()
             return true
         }
         return false
     }
 
     fun goForward() {
-        if (!disposed && webView.canGoForward()) {
-            webView.goForward()
+        val tab = activeTab
+        if (!disposed && !tab.isNewTabPage && tab.webView.canGoForward()) {
+            tab.webView.goForward()
         }
     }
 
@@ -1196,12 +1328,15 @@ class IsolatedSession(
         }
         popups.clear()
 
-        runCatching {
-            webView.removeJavascriptInterface(DOWNLOAD_BRIDGE_NAME)
-            (webView.parent as? ViewGroup)?.removeView(webView)
-            webView.stopLoading()
-            webView.destroy()
+        for (tab in tabs.toList()) {
+            runCatching {
+                tab.webView.removeJavascriptInterface(DOWNLOAD_BRIDGE_NAME)
+                (tab.webView.parent as? ViewGroup)?.removeView(tab.webView)
+                tab.webView.stopLoading()
+                tab.webView.destroy()
+            }
         }
+        tabs.clear()
 
         if (isBlank && multiProfileSupported) {
             runCatching {
@@ -1213,10 +1348,18 @@ class IsolatedSession(
     private inner class MainWebViewClient : WebViewClient() {
         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
             if (disposed) return
-            isLoading = true
-            if (!url.isNullOrBlank()) currentUrl = url
-            canGoBack = view?.canGoBack() == true
-            canGoForward = view?.canGoForward() == true
+            val tab = tabForWebView(view)
+            val isRealUrl = !url.isNullOrBlank() && !url.equals(BLANK_URL, ignoreCase = true)
+            if (tab != null) {
+                tab.isLoading = isRealUrl
+                if (isRealUrl && url != null) {
+                    tab.isNewTabPage = false
+                    tab.currentUrl = url
+                }
+                tab.canGoBack = view?.canGoBack() == true
+                tab.canGoForward = view?.canGoForward() == true
+                if (tab.id == activeTabId) syncActiveTabState()
+            }
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) &&
                 url?.contains("muse.ai", ignoreCase = true) == true) {
                 view?.evaluateJavascript(DOWNLOAD_HOOK_SCRIPT, null)
@@ -1228,8 +1371,18 @@ class IsolatedSession(
 
         override fun onPageFinished(view: WebView?, url: String?) {
             if (disposed) return
-            isLoading = false
-            if (!url.isNullOrBlank()) currentUrl = url
+            val tab = tabForWebView(view)
+            val isRealUrl = !url.isNullOrBlank() && !url.equals(BLANK_URL, ignoreCase = true)
+            if (tab != null) {
+                tab.isLoading = false
+                if (isRealUrl && url != null) {
+                    tab.isNewTabPage = false
+                    tab.currentUrl = url
+                }
+                tab.canGoBack = view?.canGoBack() == true
+                tab.canGoForward = view?.canGoForward() == true
+                if (tab.id == activeTabId) syncActiveTabState()
+            }
             if (url?.contains("CookieMismatch", ignoreCase = true) == true) {
                 val gNames = cookieManager.getCookie("https://google.com/").orEmpty()
                     .split(";").mapNotNull { it.substringBefore("=", "").trim().takeIf(String::isNotEmpty) }
@@ -1239,9 +1392,7 @@ class IsolatedSession(
                     .split(";").mapNotNull { it.substringBefore("=", "").trim().takeIf(String::isNotEmpty) }
                 AppPaths.log("$email: CookieMismatch! google.com=$gNames accounts=$aNames gemini=$mNames")
             }
-            canGoBack = view?.canGoBack() == true
-            canGoForward = view?.canGoForward() == true
-            if (!isBlank) {
+            if (!isBlank && isRealUrl) {
                 autoPersist()
                 scheduleLoginCheck()
             }
@@ -1249,9 +1400,17 @@ class IsolatedSession(
 
         override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
             if (disposed) return
-            if (!url.isNullOrBlank()) currentUrl = url
-            canGoBack = view?.canGoBack() == true
-            canGoForward = view?.canGoForward() == true
+            val tab = tabForWebView(view)
+            val isRealUrl = !url.isNullOrBlank() && !url.equals(BLANK_URL, ignoreCase = true)
+            if (tab != null) {
+                if (isRealUrl && url != null) {
+                    tab.isNewTabPage = false
+                    tab.currentUrl = url
+                }
+                tab.canGoBack = view?.canGoBack() == true
+                tab.canGoForward = view?.canGoForward() == true
+                if (tab.id == activeTabId) syncActiveTabState()
+            }
         }
 
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -1287,7 +1446,20 @@ class IsolatedSession(
 
     private inner class MainWebChromeClient : WebChromeClient() {
         override fun onProgressChanged(view: WebView?, newProgress: Int) {
-            if (!disposed) progress = newProgress
+            if (disposed) return
+            val tab = tabForWebView(view)
+            if (tab != null) {
+                tab.progress = newProgress
+                if (tab.id == activeTabId) syncActiveTabState()
+            }
+        }
+
+        override fun onReceivedTitle(view: WebView?, title: String?) {
+            if (disposed) return
+            val tab = tabForWebView(view)
+            if (tab != null && !title.isNullOrBlank() && !title.equals(BLANK_URL, ignoreCase = true)) {
+                tab.title = title.trim()
+            }
         }
 
         override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {

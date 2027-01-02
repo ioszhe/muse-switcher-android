@@ -80,7 +80,7 @@ jobs:
           if [[ "$TAG" == v* ]]; then
             APK="muse-switcher-android-${TAG}.apk"
           else
-            APK="muse-switcher-android-v2.0.17.apk"
+            APK="muse-switcher-android-v2.0.18.apk"
           fi
           cp app/build/outputs/apk/release/app-release.apk "dist/${APK}"
           echo "APK_NAME=${APK}" >> "$GITHUB_ENV"
@@ -103,10 +103,10 @@ jobs:
           cat <<EOF > /tmp/release-notes.md
           ## 更新内容 (${TAG})
 
-          - **忽略 Mac 本地槽位代理地址**：自动识别并跳过从 Mac 同步的 \`127.0.0.1/localhost:27891..28200\` 地址（避免同步后手机端断网），并提示带 \`user:pass@\` 鉴权代理暂不支持
-          - **空白页与内置页代理设置**：内置页右上角菜单新增「代理设置」，空白页与正式账号均支持随时修改/清空并即时生效刷新；空白页转正式账号自动保留代理
-          - **快捷站点**：内置页快捷菜单新增 \`IP 检测\`（\`https://ip.net.coffee/ip/\`）
-          - **版本对齐至 v${VER}**（Mac / Android）
+          - **内置页多标签**：地址栏下方新增横向标签条与 `+` 新建标签页按钮，共享当前账号隔离 Profile / Cookie，支持切换与关闭
+          - **常用站点启动页**：空白页及新建标签页直接展示常用站点卡片（`Muse` / `Gemini` / `Antigravity` / `163 邮箱` / `Gmail` / `Outlook` / `IP 检测`）
+          - **忽略 Mac 本地槽位代理地址**：继续自动跳过 `127.0.0.1/localhost:27891..28200` 避免手机端断网
+          - **版本升级至 v${VER}**
 
           ### 安装说明
           - 附件 APK（\`${APK_NAME}\`）已使用固定正式签名构建，后续版本可直接覆盖升级（无需再卸载）
