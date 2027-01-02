@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Tab
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -77,6 +79,7 @@ import androidx.compose.ui.unit.sp
 import ai.muse.switcher.R
 import ai.muse.switcher.data.Account
 import ai.muse.switcher.data.AccountSite
+import ai.muse.switcher.data.AccountSortMode
 import ai.muse.switcher.data.GoogleSubFilter
 import ai.muse.switcher.data.QuotaInfo
 import ai.muse.switcher.data.StoreService
@@ -125,6 +128,7 @@ fun AccountListScreen(
     selectedGroup: AccountSite?,
     selectedGoogleSub: GoogleSubFilter,
     selectedSource: String?,
+    sortMode: AccountSortMode = AccountSortMode.MANUAL,
     searchQuery: String,
     multiProfileSupported: Boolean,
     isRefreshingQuotas: Boolean,
@@ -134,6 +138,7 @@ fun AccountListScreen(
     onSelectGroup: (AccountSite?) -> Unit,
     onSelectGoogleSub: (GoogleSubFilter) -> Unit,
     onSelectSource: (String?) -> Unit,
+    onSelectSortMode: (AccountSortMode) -> Unit = {},
     onSearchChange: (String) -> Unit,
     onOpenAccount: (Account) -> Unit,
     onOpenBlank: () -> Unit,
@@ -394,29 +399,78 @@ fun AccountListScreen(
                 }
             }
 
-            // 搜索框
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onSearchChange,
-                placeholder = { Text("按备注名或邮箱搜索…", fontSize = 13.sp, color = MuseColors.TextMuted) },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { onSearchChange("") }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "清除", modifier = Modifier.size(16.dp))
+            // 搜索框 + 排序按钮
+            var sortMenuExpanded by remember { mutableStateOf(false) }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchChange,
+                    placeholder = { Text("按备注名或邮箱搜索…", fontSize = 13.sp, color = MuseColors.TextMuted) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { onSearchChange("") }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "清除", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = Color.White,
+                        unfocusedContainerColor = MuseColors.CardBg,
+                        focusedBorderColor = MuseColors.AccentBlue,
+                        unfocusedBorderColor = MuseColors.CardBorder
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+                Box {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (sortMode != AccountSortMode.MANUAL) MuseColors.AccentBlueSoft else MuseColors.CardBg,
+                        border = BorderStroke(
+                            1.dp,
+                            if (sortMode != AccountSortMode.MANUAL) MuseColors.AccentBlue.copy(alpha = 0.35f) else MuseColors.CardBorder
+                        ),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { sortMenuExpanded = true }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.SwapVert,
+                                contentDescription = "排序方式",
+                                tint = if (sortMode != AccountSortMode.MANUAL) MuseColors.AccentBlue else MuseColors.TextMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = Color.White,
-                    unfocusedContainerColor = MuseColors.CardBg,
-                    focusedBorderColor = MuseColors.AccentBlue,
-                    unfocusedBorderColor = MuseColors.CardBorder
-                ),
-                modifier = Modifier.fillMaxWidth()
-            )
+                    DropdownMenu(
+                        expanded = sortMenuExpanded,
+                        onDismissRequest = { sortMenuExpanded = false }
+                    ) {
+                        AccountSortMode.entries.forEach { mode ->
+                            DropdownMenuItem(
+                                text = { Text(mode.label) },
+                                trailingIcon = {
+                                    if (sortMode == mode) {
+                                        Icon(Icons.Rounded.Check, null, tint = MuseColors.AccentBlue, modifier = Modifier.size(16.dp))
+                                    }
+                                },
+                                onClick = {
+                                    sortMenuExpanded = false
+                                    onSelectSortMode(mode)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
 
             // 一级分组筛选
             LazyRow(
@@ -545,8 +599,8 @@ fun AccountListScreen(
                     itemsIndexed(items, key = { _, it -> it.account.email }) { index, item ->
                         AccountCard(
                             item = item,
-                            canMoveUp = searchQuery.isBlank() && selectedGroup == null && selectedSource == null && index > 0,
-                            canMoveDown = searchQuery.isBlank() && selectedGroup == null && selectedSource == null && index < items.lastIndex,
+                            canMoveUp = sortMode == AccountSortMode.MANUAL && searchQuery.isBlank() && selectedGroup == null && selectedSource == null && index > 0,
+                            canMoveDown = sortMode == AccountSortMode.MANUAL && searchQuery.isBlank() && selectedGroup == null && selectedSource == null && index < items.lastIndex,
                             onClick = { onOpenAccount(item.account) },
                             onRefreshQuota = { onRefreshSingleQuota(item.account) },
                             onReset = { onResetAccount(item.account) },
@@ -635,6 +689,16 @@ private fun AccountCard(
 
     val borderColor = if (item.isActive) MuseColors.AccentBlue.copy(alpha = 0.45f) else MuseColors.CardBorder
     val bgColor = if (item.isActive) MuseColors.SelectedCardBg else MuseColors.CardBg
+    val usedFraction = if (showQuotaBar && quota?.percent != null) {
+        (1f - quota.percent / 100f).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val barColor = when {
+        quota?.percent != null && quota.percent <= 10 -> MuseColors.StatusRed
+        quota?.percent != null && quota.percent <= 30 -> MuseColors.StatusAmber
+        else -> MuseColors.AccentBlue
+    }
 
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -645,7 +709,29 @@ private fun AccountCard(
             .fillMaxWidth()
             .clickable(onClick = onClick)
     ) {
-        Column(modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp)) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            if (usedFraction > 0f) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clip(RoundedCornerShape(14.dp))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(usedFraction)
+                            .background(barColor.copy(alpha = if (item.isActive) 0.13f else 0.08f))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .height(2.dp)
+                            .fillMaxWidth(usedFraction)
+                            .background(barColor.copy(alpha = 0.38f))
+                    )
+                }
+            }
+            Column(modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
@@ -705,6 +791,27 @@ private fun AccountCard(
                                         StoreService.mailBadgeLabel(item.resolvedHomeUrl),
                                         MuseColors.SiteMail,
                                         MuseColors.SiteMailSoft
+                                    )
+                                }
+                            }
+                            if ((isMuse || isGoogle) && quota != null && quota.ok) {
+                                val resetLabel = quota.weeklyResetLabel()
+                                val countdown = quota.weeklyResetCountdownLabel()
+                                if (!resetLabel.isNullOrBlank()) {
+                                    Text(
+                                        resetLabel,
+                                        fontSize = 9.5.sp,
+                                        color = MuseColors.TextMuted,
+                                        maxLines = 1
+                                    )
+                                }
+                                if (!countdown.isNullOrBlank()) {
+                                    Text(
+                                        countdown,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = if (countdown == "今天" || countdown == "待刷新") FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (countdown == "今天" || countdown == "待刷新") MuseColors.AccentBlue else MuseColors.TextMuted,
+                                        maxLines = 1
                                     )
                                 }
                             }
@@ -893,25 +1000,7 @@ private fun AccountCard(
                     }
                 }
             }
-
-            if (showQuotaBar && quota?.percent != null) {
-                Spacer(Modifier.height(6.dp))
-                val barColor = when {
-                    quota.percent <= 15 -> MuseColors.StatusRed
-                    quota.percent <= 40 -> MuseColors.StatusAmber
-                    else -> MuseColors.StatusGreen
-                }
-                LinearProgressIndicator(
-                    progress = { (quota.percent / 100f).coerceIn(0f, 1f) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(end = 6.dp)
-                        .height(3.dp)
-                        .clip(RoundedCornerShape(2.dp)),
-                    color = barColor,
-                    trackColor = Color(0xFFE5E7EB)
-                )
-            }
+        }
         }
     }
 }

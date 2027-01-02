@@ -464,14 +464,16 @@ fun AccountMetaDialog(
     initialGoogleApps: List<String>,
     initialHomeUrl: String,
     initialCreatedBy: String,
+    initialProxy: String = "",
     onDismiss: () -> Unit,
-    onConfirm: (site: AccountSite, googleApps: List<String>, homeUrl: String, createdBy: String) -> Unit
+    onConfirm: (site: AccountSite, googleApps: List<String>, homeUrl: String, createdBy: String, proxy: String) -> Unit
 ) {
     var site by remember { mutableStateOf(initialSite) }
     var hasGemini by remember { mutableStateOf("gemini" in initialGoogleApps) }
     var hasAgy by remember { mutableStateOf("antigravity" in initialGoogleApps) }
     var homeUrl by remember { mutableStateOf(initialHomeUrl) }
     var createdBy by remember { mutableStateOf(initialCreatedBy) }
+    var proxy by remember { mutableStateOf(initialProxy) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -561,6 +563,22 @@ fun AccountMetaDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                OutlinedTextField(
+                    value = proxy,
+                    onValueChange = { proxy = it },
+                    label = { Text("代理（可选，随账号同步）", fontSize = 12.sp) },
+                    placeholder = { Text("http://host:port 或 socks5://...", fontSize = 12.sp) },
+                    supportingText = {
+                        Text(
+                            "仅支持无鉴权 http/https/socks5；Android 端 WebView 代理为应用级全局切换，打开账号时自动应用",
+                            fontSize = 10.sp,
+                            color = MuseColors.TextMuted
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         },
         confirmButton = {
@@ -574,7 +592,7 @@ fun AccountMetaDialog(
                     } else {
                         emptyList()
                     }
-                    onConfirm(site, apps, homeUrl.trim(), createdBy.trim().take(60))
+                    onConfirm(site, apps, homeUrl.trim(), createdBy.trim().take(60), proxy.trim().take(300))
                 }
             ) {
                 Text("保存")

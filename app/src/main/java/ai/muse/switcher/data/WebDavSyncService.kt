@@ -330,6 +330,7 @@ object WebDavSyncService {
                 if (!a.name.isNullOrBlank()) put("name", a.name)
                 if (!a.createdBy.isNullOrBlank()) put("createdBy", a.createdBy)
                 if (a.homeUrl.isNotBlank()) put("homeUrl", a.homeUrl)
+                if (a.proxy.isNotBlank()) put("proxy", a.proxy.trim())
                 if (site == "google") {
                     put("googleApps", JSONArray().apply { a.googleApps.forEach { put(it) } })
                 }
@@ -472,6 +473,8 @@ object WebDavSyncService {
 
             val rSite = r.optString("site", "muse").trim().lowercase(Locale.US).ifBlank { "muse" }
             val rHomeUrl = r.optString("homeUrl", "").trim()
+            val rHasProxy = r.has("proxy") && !r.isNull("proxy")
+            val rProxy = if (rHasProxy) r.optString("proxy", "").trim().take(300) else ""
             val rAppsArr = r.optJSONArray("googleApps")
             val rApps = buildList {
                 if (rAppsArr != null) {
@@ -516,6 +519,7 @@ object WebDavSyncService {
                     createdBy = r.optString("createdBy", "").takeIf { it.isNotBlank() },
                     site = rSite,
                     homeUrl = rHomeUrl,
+                    proxy = rProxy,
                     googleApps = if (rSite == "google") rApps else emptyList(),
                     hasExplicitApps = rSite == "google" && rHasApps,
                     password = r.optString("password", "").takeIf { it.isNotBlank() },
@@ -548,6 +552,7 @@ object WebDavSyncService {
                         createdBy = rCreatedBy.takeIf { it.isNotBlank() } ?: cur.createdBy,
                         site = rSite,
                         homeUrl = rHomeUrl,
+                        proxy = if (r.has("proxy")) rProxy else cur.proxy,
                         googleApps = if (rSite == "google") rApps else emptyList(),
                         hasExplicitApps = rSite == "google" && rHasApps,
                         profileId = r.optString("profileId", cur.profileId).ifBlank { cur.profileId },
@@ -568,6 +573,10 @@ object WebDavSyncService {
                     }
                     if (cur.homeUrl.isBlank() && rHomeUrl.isNotBlank()) {
                         cur = cur.copy(homeUrl = rHomeUrl)
+                        changed = true
+                    }
+                    if (cur.proxy.isBlank() && rProxy.isNotBlank()) {
+                        cur = cur.copy(proxy = rProxy)
                         changed = true
                     }
                 }

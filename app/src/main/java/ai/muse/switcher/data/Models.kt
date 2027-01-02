@@ -21,6 +21,13 @@ enum class GoogleSubFilter(val label: String) {
     UNTAGGED("未细分")
 }
 
+enum class AccountSortMode(val label: String) {
+    MANUAL("手动排序"),
+    QUOTA_HIGH("剩余额度优先"),
+    RESET_SOON("额度刷新优先"),
+    RECENT_USED("最近使用")
+}
+
 data class Account(
     val email: String,
     val type: String = "cookie", // "cookie" | "link" | "oauth"
@@ -32,6 +39,7 @@ data class Account(
     val createdBy: String? = null,
     val site: String = "",
     val homeUrl: String = "",
+    val proxy: String = "",
     val googleApps: List<String> = emptyList(),
     val hasExplicitApps: Boolean = false,
     val password: String? = null,
@@ -75,7 +83,7 @@ data class QuotaInfo(
         return null
     }
 
-    fun weeklyResetLabel(): String? {
+    fun weeklyResetMonthDay(): Pair<Int, Int>? {
         val raw = detail.trim()
         if (raw.isEmpty()) return null
         val lines = raw.split('\n').map { it.trim() }
@@ -92,7 +100,7 @@ data class QuotaInfo(
             val m = MONTH_MAP[en.groupValues[1].lowercase()]
             val d = en.groupValues[2].toIntOrNull()
             if (m != null && d != null && d in 1..31) {
-                return "${m}月${d}日"
+                return m to d
             }
         }
         val zh = ZH_RESET_REGEX.find(target)
@@ -100,17 +108,58 @@ data class QuotaInfo(
             val m = zh.groupValues[1].toIntOrNull()
             val d = zh.groupValues[2].toIntOrNull()
             if (m != null && m in 1..12 && d != null && d in 1..31) {
-                return "${m}月${d}日"
+                return m to d
             }
         }
         return null
     }
 
+    fun weeklyResetLabel(): String? {
+        val (m, d) = weeklyResetMonthDay() ?: return null
+        return "${m}月${d}日"
+    }
+
+    fun weeklyResetDaysRemaining(): Int? {
+        val (m, d) = weeklyResetMonthDay() ?: return null
+        val today = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val year = today.get(java.util.Calendar.YEAR)
+        fun makeCal(y: Int): java.util.Calendar = java.util.Calendar.getInstance().apply {
+            set(y, m - 1, d, 0, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val msPerDay = 86_400_000L
+        var diff = Math.round((makeCal(year).timeInMillis - today.timeInMillis).toDouble() / msPerDay).toInt()
+        if (diff < -60) {
+            diff = Math.round((makeCal(year + 1).timeInMillis - today.timeInMillis).toDouble() / msPerDay).toInt()
+        }
+        return diff
+    }
+
+    fun weeklyResetCountdownLabel(): String? {
+        val diff = weeklyResetDaysRemaining() ?: return null
+        return when {
+            diff == 0 -> "今天"
+            diff > 0 -> "剩${diff}天"
+            else -> "待刷新"
+        }
+    }
+
+    fun zhText(): String {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return ""
+        return USED_EN_REGEX.replace(trimmed, "已用 $1%").replace("已使用", "已用")
+    }
+
     fun listDisplayText(): String {
-        var base = text.trim()
+        var base = zhText()
         val reset = weeklyResetLabel()
-        if (base.isNotEmpty() && !reset.isNullOrEmpty() && !base.contains(reset)) {
-            base = "$base($reset)"
+        if (base.isNotEmpty() && !reset.isNullOrEmpty()) {
+            base = base.replace("($reset)", "").replace("（$reset）", "").trim()
         }
         val rem = remainingTokensLabel()
         return if (!rem.isNullOrEmpty()) {
@@ -121,6 +170,7 @@ data class QuotaInfo(
     }
 
     companion object {
+        private val USED_EN_REGEX = Regex("(\\d+(?:\\.\\d+)?)\\s*%\\s*used\\b", RegexOption.IGNORE_CASE)
         private val TOKENS_LEFT_REGEX = Regex("\\(([\\d.,]+\\s*[KMBT]?)\\s*tokens?\\s*left\\)", RegexOption.IGNORE_CASE)
         private val FALLBACK_LEFT_REGEX = Regex("\\(([^)]*left[^)]*)\\)", RegexOption.IGNORE_CASE)
         private val EN_RESET_REGEX = Regex(

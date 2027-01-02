@@ -80,7 +80,7 @@ jobs:
           if [[ "$TAG" == v* ]]; then
             APK="muse-switcher-android-${TAG}.apk"
           else
-            APK="muse-switcher-android-v2.0.14.apk"
+            APK="muse-switcher-android-v2.0.16.apk"
           fi
           cp app/build/outputs/apk/release/app-release.apk "dist/${APK}"
           echo "APK_NAME=${APK}" >> "$GITHUB_ENV"
@@ -103,12 +103,10 @@ jobs:
           cat <<EOF > /tmp/release-notes.md
           ## 更新内容 (${TAG})
 
-          - **保存上次筛选与分组 Tab 状态**：重启后自动恢复上次选中的来源筛选、一级分组（Muse/Google/Mail）及 Google 二级细分（Gemini/AGY/未细分）
-          - **账号列表显示周限额重置时间**：自动解析周限额重置日期，显示格式为 \`90% used(1月3日)\`（保留剩余 tokens 信息）
-          - **关闭内置页时自动更新额度**：返回列表或关闭会话时先持久化最新 Cookie，再静默刷新该账号额度
-          - **Android 布局优化**：有备注名时将「凭证至 MM-dd」移到邮箱后方，释放额度行空间
-          - **全平台版本对齐至 v${VER}**（Mac / Windows / Android / iOS）
-          - 保留 WebDAV 加密跨端同步、Multi-Profile 隔离、\`meta.com\` 弹窗同步、视频下载、空白隔离页导出/转正式账号、「清空重登」保留设备 ID、修改邮箱与额度查询
+          - **代理支持随账号 WebDAV 同步**：账号元数据新增「代理」字段（\`http/https/socks5\`），与 Mac 端互通同步；Android 打开账号时通过 \`ProxyController\` 自动切换应用级代理（兼容旧版无 \`proxy\` 字段同步包不清空本地设置）
+          - **账号卡片视觉优化**：额度重置日期与倒计时（\`今天\` / \`剩N天\` / \`待刷新\`）移到第二行，\`used\` 统一中文化为「已用」，卡片背景新增按已用比例填充的进度条
+          - **账号排序**：新增「手动排序 / 剩余额度优先 / 额度刷新优先 / 最近使用」切换（重启记忆）
+          - **版本对齐至 v${VER}**（Mac / Android）
 
           ### 安装说明
           - 附件 APK（\`${APK_NAME}\`）已使用固定正式签名构建，后续版本可直接覆盖升级（无需再卸载）

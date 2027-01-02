@@ -216,6 +216,7 @@ object StoreService {
                             createdBy = o.optString("createdBy", "").takeIf { it.isNotBlank() },
                             site = o.optString("site", ""),
                             homeUrl = o.optString("homeUrl", ""),
+                            proxy = o.optString("proxy", "").trim(),
                             googleApps = googleApps,
                             hasExplicitApps = hasExplicitApps,
                             password = o.optString("password", "").takeIf { it.isNotBlank() },
@@ -242,6 +243,7 @@ object StoreService {
                 if (!a.createdBy.isNullOrBlank()) put("createdBy", a.createdBy)
                 if (a.site.isNotBlank()) put("site", a.site)
                 if (a.homeUrl.isNotBlank()) put("homeUrl", a.homeUrl)
+                if (a.proxy.isNotBlank()) put("proxy", a.proxy.trim())
                 if (a.googleApps.isNotEmpty() || a.hasExplicitApps) {
                     put("apps", JSONArray().apply { a.googleApps.forEach { put(it) } })
                 }

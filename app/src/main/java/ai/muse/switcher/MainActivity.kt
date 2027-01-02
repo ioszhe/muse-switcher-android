@@ -30,9 +30,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
 import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import ai.muse.switcher.data.Account
 import ai.muse.switcher.data.AccountSite
+import ai.muse.switcher.data.AccountSortMode
 import ai.muse.switcher.data.AppConfig
 import ai.muse.switcher.data.AppPaths
 import ai.muse.switcher.data.AppUpdater
@@ -297,6 +301,23 @@ class MainActivity : ComponentActivity() {
         return "${pkg.packageName} (${pkg.versionName ?: pkg.versionCode})"
     }
 
+    private fun applyWebViewProxy(rawProxy: String) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) return
+        val trimmed = rawProxy.trim()
+        runCatching {
+            if (trimmed.isEmpty()) {
+                ProxyController.getInstance().clearProxyOverride({ it.run() }, {})
+            } else {
+                val normalized = if (trimmed.contains("://")) trimmed else "http://$trimmed"
+                val cfg = ProxyConfig.Builder().addProxyRule(normalized).build()
+                ProxyController.getInstance().setProxyOverride(cfg, { it.run() }, {})
+            }
+        }.onFailure { err ->
+            AppPaths.log("applyWebViewProxy failed for '$trimmed': ${err.message}")
+            Toast.makeText(this, "代理设置未生效：${err.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     @Composable
     private fun MuseSwitcherApp(initialConfig: AppConfig) {
         val scope = rememberCoroutineScope()
@@ -327,6 +348,13 @@ class MainActivity : ComponentActivity() {
         }
         var selectedSource by remember {
             mutableStateOf(uiPrefs.getString("source", null)?.takeIf { it.isNotBlank() })
+        }
+        var sortMode by remember {
+            mutableStateOf(
+                runCatching {
+                    AccountSortMode.valueOf(uiPrefs.getString("sort_mode", AccountSortMode.MANUAL.name) ?: AccountSortMode.MANUAL.name)
+                }.getOrDefault(AccountSortMode.MANUAL)
+            )
         }
         var activeSessionKey by remember { mutableStateOf<String?>(null) }
         var isRefreshingQuotas by remember { mutableStateOf(false) }
@@ -742,9 +770,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            val filteredItems = remember(allStates, searchQuery, selectedGroup, selectedGoogleSub, effectiveSource) {
+            val filteredItems = remember(allStates, searchQuery, selectedGroup, selectedGoogleSub, effectiveSource, sortMode) {
                 val q = searchQuery.trim().lowercase()
-                allStates.filter { st ->
+                val base = allStates.filter { st ->
                     val matchSearch = q.isEmpty() ||
                         st.account.email.lowercase().contains(q) ||
                         st.account.displayName.lowercase().contains(q)
@@ -763,6 +791,26 @@ class MainActivity : ComponentActivity() {
                     }
                     matchSearch && matchGroup && matchSub && matchSource
                 }
+                when (sortMode) {
+                    AccountSortMode.MANUAL -> base
+                    AccountSortMode.QUOTA_HIGH -> base.sortedWith(
+                        compareByDescending<AccountUiState> { it.quota?.percent ?: -1 }
+                            .thenBy { it.account.email.lowercase() }
+                    )
+                    AccountSortMode.RESET_SOON -> base.sortedWith(
+                        compareBy<AccountUiState> {
+                            if (it.site == AccountSite.MUSE || it.site == AccountSite.GOOGLE) {
+                                it.quota?.weeklyResetDaysRemaining() ?: Int.MAX_VALUE
+                            } else {
+                                Int.MAX_VALUE
+                            }
+                        }.thenBy { it.account.email.lowercase() }
+                    )
+                    AccountSortMode.RECENT_USED -> base.sortedWith(
+                        compareByDescending<AccountUiState> { it.account.lastUsed }
+                            .thenBy { it.account.email.lowercase() }
+                    )
+                }
             }
 
             AccountListScreen(
@@ -774,6 +822,7 @@ class MainActivity : ComponentActivity() {
                 selectedGroup = selectedGroup,
                 selectedGoogleSub = selectedGoogleSub,
                 selectedSource = effectiveSource,
+                sortMode = sortMode,
                 searchQuery = searchQuery,
                 multiProfileSupported = sessionPool.multiProfileSupported,
                 isRefreshingQuotas = isRefreshingQuotas,
@@ -807,8 +856,13 @@ class MainActivity : ComponentActivity() {
                     if (!next.isNullOrBlank()) editor.putString("source", next) else editor.remove("source")
                     editor.apply()
                 },
+                onSelectSortMode = { next ->
+                    sortMode = next
+                    uiPrefs.edit().putString("sort_mode", next.name).apply()
+                },
                 onSearchChange = { searchQuery = it },
                 onOpenAccount = { acc ->
+                    applyWebViewProxy(acc.proxy)
                     val s = sessionPool.openAccount(acc)
                     val idx = accounts.indexOfFirst { it.email == acc.email }
                     if (idx >= 0) {
@@ -818,6 +872,7 @@ class MainActivity : ComponentActivity() {
                     activeSessionKey = s.email
                 },
                 onOpenBlank = {
+                    applyWebViewProxy("")
                     val s = sessionPool.openBlank()
                     activeSessionKey = s.email
                 },
@@ -898,8 +953,9 @@ class MainActivity : ComponentActivity() {
                 initialGoogleApps = initApps,
                 initialHomeUrl = acc.homeUrl,
                 initialCreatedBy = acc.createdBy.orEmpty(),
+                initialProxy = acc.proxy,
                 onDismiss = { metaTarget = null },
-                onConfirm = { newSite, newApps, newHomeUrl, newCreatedBy ->
+                onConfirm = { newSite, newApps, newHomeUrl, newCreatedBy, newProxy ->
                     val idx = accounts.indexOfFirst { it.email == acc.email }
                     if (idx >= 0) {
                         val normalizedHome = if (newHomeUrl.isNotBlank() && !newHomeUrl.contains("://")) {
@@ -913,11 +969,12 @@ class MainActivity : ComponentActivity() {
                             hasExplicitApps = newSite == AccountSite.GOOGLE,
                             homeUrl = normalizedHome,
                             createdBy = newCreatedBy.takeIf { it.isNotBlank() },
+                            proxy = newProxy.trim(),
                             updatedAt = System.currentTimeMillis() / 1000L
                         )
                         saveAccounts()
                         poolTick++
-                        statusMessage = "已更新「${acc.displayName}」分组与来源"
+                        statusMessage = "已更新「${acc.displayName}」设置"
                     }
                     metaTarget = null
                 }
